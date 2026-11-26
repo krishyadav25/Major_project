@@ -1,0 +1,105 @@
+"""Claim-Level Evidence Sufficiency module (Milestones 4A & 4B).
+
+Exports typed data contracts, deterministic validation/conflict/gate modules,
+versioned prompts, reusable Ollama HTTP client, claim decomposition, and
+evidence verification.
+"""
+
+from app.reasoning.conflicts import ConflictDetector
+from app.reasoning.decomposer import ClaimDecomposer, detect_question_language
+from app.reasoning.gate import SufficiencyGate
+from app.reasoning.models import (
+    Claim,
+    ClaimGateResult,
+    ClaimImportance,
+    ClaimStatus,
+    ClaimType,
+    ConflictRecord,
+    ConflictType,
+    DecompositionResult,
+    DecompositionStatus,
+    EvidenceUnit,
+    GateDecision,
+    OverallSufficiency,
+    ReasoningResult,
+    RetrievedChunk,
+    VerificationLabel,
+    VerificationResult,
+    make_claim_id,
+    make_conflict_id,
+    make_evidence_id,
+    make_question_id,
+)
+from app.reasoning.ollama_client import (
+    DEFAULT_OLLAMA_BASE_URL,
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_TIMEOUT_SECONDS,
+    FALLBACK_OLLAMA_MODEL,
+    BaseLLMClient,
+    LLMGenerationResult,
+    OllamaClient,
+    OllamaClientError,
+    OllamaConnectionError,
+    OllamaResponseError,
+    OllamaTimeoutError,
+    parse_strict_json,
+)
+from app.reasoning.prompts import (
+    DEFAULT_PROMPT_VERSION,
+    PromptTemplate,
+    get_decomposition_prompt,
+    get_verification_prompt,
+    render_decomposition_prompt,
+    render_decomposition_retry_prompt,
+    render_verification_prompt,
+)
+from app.reasoning.validator import EvidenceValidator
+from app.reasoning.verifier import ClaimVerifier
+
+__all__ = [
+    "DEFAULT_OLLAMA_BASE_URL",
+    "DEFAULT_OLLAMA_MODEL",
+    "DEFAULT_PROMPT_VERSION",
+    "DEFAULT_TIMEOUT_SECONDS",
+    "FALLBACK_OLLAMA_MODEL",
+    "BaseLLMClient",
+    "Claim",
+    "ClaimDecomposer",
+    "ClaimGateResult",
+    "ClaimImportance",
+    "ClaimStatus",
+    "ClaimType",
+    "ClaimVerifier",
+    "ConflictDetector",
+    "ConflictRecord",
+    "ConflictType",
+    "DecompositionResult",
+    "DecompositionStatus",
+    "EvidenceUnit",
+    "EvidenceValidator",
+    "GateDecision",
+    "LLMGenerationResult",
+    "OllamaClient",
+    "OllamaClientError",
+    "OllamaConnectionError",
+    "OllamaResponseError",
+    "OllamaTimeoutError",
+    "OverallSufficiency",
+    "PromptTemplate",
+    "ReasoningResult",
+    "RetrievedChunk",
+    "SufficiencyGate",
+    "VerificationLabel",
+    "VerificationResult",
+    "detect_question_language",
+    "get_decomposition_prompt",
+    "get_verification_prompt",
+    "make_claim_id",
+    "make_conflict_id",
+    "make_evidence_id",
+    "make_question_id",
+    "parse_strict_json",
+    "render_decomposition_prompt",
+    "render_decomposition_retry_prompt",
+    "render_verification_prompt",
+]
