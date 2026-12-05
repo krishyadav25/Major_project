@@ -20,32 +20,39 @@ from app.reasoning.models import (
 class EvidenceValidator:
     """Deterministic integrity checker for claim-evidence verification results."""
 
-    def __init__(self, chunk_store: dict[str, RetrievedChunk]) -> None:
-        """Initialize validator against the global deduplicated chunk store.
+    def __init__(self, chunk_store: dict[str, RetrievedChunk] | None = None) -> None:
+        """Initialize validator with an optional default chunk store.
 
         Args:
-            chunk_store: Mapping from chunk_id to RetrievedChunk.
+            chunk_store: Optional mapping from chunk_id to RetrievedChunk used
+                when callers omit an explicit request ``chunk_store`` on
+                ``validate()`` or ``validate_batch()``.
         """
-        self.chunk_store = chunk_store
+        self.chunk_store: dict[str, RetrievedChunk] = chunk_store if chunk_store is not None else {}
 
     def validate(
         self,
         verification: VerificationResult,
         evidence_units: dict[str, EvidenceUnit],
+        chunk_store: dict[str, RetrievedChunk] | None = None,
     ) -> VerificationResult:
         """Validate a single verification result against chunk store and evidence links.
 
         Sets ``verification.is_valid`` and populates ``verification.validation_errors``
         with auditable failure descriptions. Never clamps out-of-range confidence
-        values; invalid or non-finite values fail validation instead.
+        values; invalid or non-finite values fail validation instead. Never mutates
+        ``self.chunk_store`` when an explicit per-request ``chunk_store`` is passed.
 
         Args:
             verification: The verification result to check.
             evidence_units: Mapping from evidence_id to EvidenceUnit.
+            chunk_store: Optional per-request chunk store override; defaults to
+                ``self.chunk_store`` when omitted.
 
         Returns:
             The same VerificationResult with ``is_valid`` and ``validation_errors`` updated.
         """
+        active_store = self.chunk_store if chunk_store is None else chunk_store
         errors: list[str] = []
 
         # 1. Label validity (guards against unvalidated / model_construct inputs)
@@ -88,7 +95,7 @@ class EvidenceValidator:
                 )
 
         # 4. Chunk store integrity & citation span checks
-        chunk = self.chunk_store.get(verification.chunk_id)
+        chunk = active_store.get(verification.chunk_id)
         if chunk is None:
             errors.append(f"chunk_id not found in chunk store: '{verification.chunk_id}'")
         elif valid_label:
@@ -127,12 +134,15 @@ class EvidenceValidator:
         self,
         verifications: Sequence[VerificationResult],
         evidence_units: Sequence[EvidenceUnit] | dict[str, EvidenceUnit],
+        chunk_store: dict[str, RetrievedChunk] | None = None,
     ) -> list[VerificationResult]:
         """Validate a sequence of verification results deterministically.
 
         Args:
             verifications: Sequence of VerificationResult items to check.
             evidence_units: Collection or lookup dict of EvidenceUnit objects.
+            chunk_store: Optional per-request chunk store override; defaults to
+                ``self.chunk_store`` when omitted.
 
         Returns:
             List of validated VerificationResult objects in the same order.
@@ -142,4 +152,4 @@ class EvidenceValidator:
             if isinstance(evidence_units, dict)
             else {eu.evidence_id: eu for eu in evidence_units}
         )
-        return [self.validate(vr, eu_map) for vr in verifications]
+        return [self.validate(vr, eu_map, chunk_store=chunk_store) for vr in verifications]

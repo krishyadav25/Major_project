@@ -1,12 +1,25 @@
-"""Claim-Level Evidence Sufficiency module (Milestones 4A & 4B).
+"""Claim-Level Evidence Sufficiency module (Milestones 4A, 4B & 4C).
 
 Exports typed data contracts, deterministic validation/conflict/gate modules,
-versioned prompts, reusable Ollama HTTP client, claim decomposition, and
-evidence verification.
+versioned prompts, reusable Ollama HTTP client, claim decomposition, evidence
+extraction, evidence verification, targeted re-retrieval, and the end-to-end
+ReasoningPipeline orchestrator.
 """
 
 from app.reasoning.conflicts import ConflictDetector
 from app.reasoning.decomposer import ClaimDecomposer, detect_question_language
+from app.reasoning.extractor import (
+    CANONICAL_SCHEME_ALIASES,
+    UNRESOLVED_PMAY_SCHEME,
+    EvidenceExtractor,
+    RetrieverProtocol,
+    canonicalize_scheme_name,
+    record_evidence_links,
+    retrieval_scheme_filter,
+    upsert_retrieved_chunk,
+    validate_batch_verifications,
+    validate_single_verification,
+)
 from app.reasoning.gate import SufficiencyGate
 from app.reasoning.models import (
     Claim,
@@ -44,24 +57,30 @@ from app.reasoning.ollama_client import (
     OllamaTimeoutError,
     parse_strict_json,
 )
+from app.reasoning.pipeline import ReasoningPipeline
 from app.reasoning.prompts import (
     DEFAULT_PROMPT_VERSION,
     PromptTemplate,
     get_decomposition_prompt,
+    get_reformulation_prompt,
     get_verification_prompt,
     render_decomposition_prompt,
     render_decomposition_retry_prompt,
+    render_reformulation_prompt,
     render_verification_prompt,
 )
+from app.reasoning.targeted import TargetedRetriever
 from app.reasoning.validator import EvidenceValidator
 from app.reasoning.verifier import ClaimVerifier
 
 __all__ = [
+    "CANONICAL_SCHEME_ALIASES",
     "DEFAULT_OLLAMA_BASE_URL",
     "DEFAULT_OLLAMA_MODEL",
     "DEFAULT_PROMPT_VERSION",
     "DEFAULT_TIMEOUT_SECONDS",
     "FALLBACK_OLLAMA_MODEL",
+    "UNRESOLVED_PMAY_SCHEME",
     "BaseLLMClient",
     "Claim",
     "ClaimDecomposer",
@@ -75,6 +94,7 @@ __all__ = [
     "ConflictType",
     "DecompositionResult",
     "DecompositionStatus",
+    "EvidenceExtractor",
     "EvidenceUnit",
     "EvidenceValidator",
     "GateDecision",
@@ -86,20 +106,31 @@ __all__ = [
     "OllamaTimeoutError",
     "OverallSufficiency",
     "PromptTemplate",
+    "ReasoningPipeline",
     "ReasoningResult",
     "RetrievedChunk",
+    "RetrieverProtocol",
     "SufficiencyGate",
+    "TargetedRetriever",
     "VerificationLabel",
     "VerificationResult",
+    "canonicalize_scheme_name",
     "detect_question_language",
     "get_decomposition_prompt",
+    "get_reformulation_prompt",
     "get_verification_prompt",
     "make_claim_id",
     "make_conflict_id",
     "make_evidence_id",
     "make_question_id",
     "parse_strict_json",
+    "record_evidence_links",
     "render_decomposition_prompt",
     "render_decomposition_retry_prompt",
+    "render_reformulation_prompt",
     "render_verification_prompt",
+    "retrieval_scheme_filter",
+    "upsert_retrieved_chunk",
+    "validate_batch_verifications",
+    "validate_single_verification",
 ]
