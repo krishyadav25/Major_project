@@ -204,6 +204,17 @@ python scripts/build_knowledge_base.py --stage smoke
 
 Generated persistent indexes (`data/processed/chroma_db/`, `data/processed/bm25_index.json`) and local PDFs remain untracked outside Git.
 
+## Query Understanding, Eligibility Engine & Dialogue Management
+
+Milestone 6 adds multilingual query understanding, verified deterministic eligibility evaluation, and stateful multi-turn orchestration (stopping cleanly at structured `AssistantTurnResult` prior to answer generation):
+
+| Layer | Module / Config | Responsibility |
+|---|---|---|
+| **Query Understanding** | `app/understanding/` | `en`/`hi`/`hinglish` detection, 8-category intent classification, canonical/ambiguous-PMAY/unsupported scheme resolution, query rewriting, and explicit-only `ApplicantProfile` extraction (never infers unstated income cadence or region-dependent land units like `bigha`, ignores/warns on Aadhaar & bank numbers) |
+| **Verified Rule Catalog** | `configs/eligibility_rules.json` + `app/eligibility/rules.py` | Machine-readable rulesets linked by `source_doc_id` and page number to `data/corpus_manifest.json` (separating borrower vs. PLI rules and distinguishing unmodified vs. 2024-modified PMAY-G exclusions) |
+| **Eligibility Engine** | `app/eligibility/engine.py` | Deterministic `PASS`/`FAIL`/`UNKNOWN`/`UNVERIFIED` rule evaluation emitting `ELIGIBLE`, `NOT_ELIGIBLE`, `NEED_MORE_INFORMATION`, or `INSUFFICIENT_EVIDENCE`, gated against `ReasoningResult` sufficiency and conflicts |
+| **Dialogue & Orchestration** | `app/dialogue/manager.py` & `app/dialogue/orchestrator.py` | TTL-bounded in-memory `SessionStore`, multi-turn clarification without re-asking supplied attributes, scheme switching, explicit field corrections, rural vs. urban PMAY disambiguation, and `ConversationOrchestrator` handoff |
+
 ## Team
 
 - **Krish Yadav** (500121939)
