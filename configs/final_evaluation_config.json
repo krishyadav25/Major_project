@@ -1,0 +1,77 @@
+{
+  "config_version": "1.0.0",
+  "experiment_name": "adapted_reasoning_rag_final_heldout_eval",
+  "status": "frozen_pending_human_annotation_signoff",
+  "models": {
+    "llm": {
+      "model_id": "Qwen/Qwen2.5-7B-Instruct",
+      "revision": "main",
+      "resolved_commit_sha": null,
+      "revision_resolution_policy": "Capture and log exact HuggingFace snapshot SHA at runtime from model.config._commit_hash via HuggingFaceTransformersClient.resolve_model_revision().",
+      "quantization": "4bit",
+      "bnb_4bit_quant_type": "nf4",
+      "bnb_4bit_use_double_quant": true,
+      "temperature": 0.0,
+      "num_ctx": 4096,
+      "num_predict": 1024,
+      "license": "Apache-2.0"
+    },
+    "embedding": {
+      "model_id": "BAAI/bge-m3",
+      "revision": "main",
+      "resolved_commit_sha": null,
+      "device": "cuda",
+      "license": "MIT"
+    }
+  },
+  "hardware_assumptions": {
+    "platform": "Kaggle Notebook",
+    "accelerator": "Dual NVIDIA Tesla T4 GPUs (2 x 15 GB VRAM)",
+    "gpu_count": 2,
+    "per_gpu_vram_gb": 15.0,
+    "device_map": "auto"
+  },
+  "prompt_versions": {
+    "decomposition": "v4",
+    "verification": "v2",
+    "generation": "v1"
+  },
+  "frozen_calibration": {
+    "calibration_split": "dev",
+    "calibration_runtime_minutes": 28.38,
+    "threshold_candidates": [0.4, 0.5, 0.6, 0.7, 0.8],
+    "selected_threshold": 0.8,
+    "matched_top_k": 3,
+    "matched_max_context_tokens": 400,
+    "recalibration_required_after_metric_audit": false,
+    "threshold_audit_note": "All 5 threshold configs yielded identical bimodal verification coverage/safety outputs on DEV; tie-breaker selects 0.8 independently of false_covered_rate denominator refinement."
+  },
+  "dataset_and_manifest_sha256": {
+    "data/corpus_manifest.json": "8b4c0c4ab5b1e4387a97b01acfa6c325e1ea88e368dd32c7aa7de0246a1902ef",
+    "data/evaluation/evaluation_dataset.jsonl": "b4993314b726cdb503b631a892b152f86f068073568e7f7f0fc939df5e2b2e83",
+    "data/evaluation/eval_dev.jsonl": "a3c6210743e462a6388935037d5096ca8f45d7f99d2ed9a3519898ee78f83ad1",
+    "data/evaluation/eval_test.jsonl": "fc62a1f3c970918e37efbdd3dcf734011c0c56fd7115e46c23fc43a9df9ebc6a"
+  },
+  "split_counts": {
+    "dev_questions": 45,
+    "dev_families": 15,
+    "test_questions": 105,
+    "test_families": 35,
+    "cross_split_family_overlap": 0
+  },
+  "execution_policy": {
+    "seed": 42,
+    "bootstrap_samples": 500,
+    "skip_repeated_dev_calibration": true,
+    "skip_repeated_dev_ablations": true,
+    "systems": ["A", "B", "C", "D"],
+    "require_human_approved_annotations": true,
+    "auto_export_private_zip": true
+  },
+  "code_provenance": {
+    "repository_url": "https://github.com/krishyadav25/Major_project.git",
+    "branch": "main",
+    "pre_readiness_commit": "9fb215f",
+    "final_commit_note": "Pin exact pushed HEAD commit SHA in notebooks/kaggle_final_evaluation.ipynb before formal execution; runtime logs git rev-parse HEAD into experiment_summary.json."
+  }
+}

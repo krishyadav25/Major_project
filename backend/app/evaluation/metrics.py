@@ -123,9 +123,25 @@ METRIC_DEFINITIONS: tuple[MetricSpec, ...] = (
     MetricSpec(
         name="false_covered_rate",
         group="reasoning",
-        formula="sum(false_covered_count on unsupported claims) / sum(unsupported_gold_claims)",
-        missing_handling="Falls back to false_covered_count / total_predicted_claims if zero unsupported items; None if 0.",
-        unanswerable_handling="Primary safety error rate on unanswerable/partial claims.",
+        formula="sum(false_covered_count) / sum(unit_aligned_unsupported_claim_slots)",
+        missing_handling="Falls back to false_covered_count / total_predicted_claims if zero unsupported slots; None if 0.",
+        unanswerable_handling="Primary safety error rate on unanswerable/partial claims (aligns predicted excess claims and gold unsupported slots without clamping).",
+        evaluator_type="deterministic",
+    ),
+    MetricSpec(
+        name="false_covered_question_rate",
+        group="reasoning",
+        formula="count(questions with false_covered_count > 0) / count(questions with unsupported claims or false coverage)",
+        missing_handling="Returns None when zero eligible unsupported/partial-error questions exist.",
+        unanswerable_handling="Bounded [0, 1] question-level incidence companion to claim-level false_covered_rate.",
+        evaluator_type="deterministic",
+    ),
+    MetricSpec(
+        name="false_covered_gold_claim_ratio",
+        group="reasoning",
+        formula="sum(false_covered_count) / sum(unsupported_gold_claims)",
+        missing_handling="Returns None when unsupported_gold_claims == 0.",
+        unanswerable_handling="Unbounded diagnostic ratio comparing predicted over-covered claims to annotated gold unsupported claims (may exceed 1.0 under multi-claim splits).",
         evaluator_type="deterministic",
     ),
     MetricSpec(
@@ -320,6 +336,9 @@ def compute_all_metrics(
     verifier_total_sum = 0
     false_covered_sum = 0
     unsupported_claim_sum = 0
+    unsupported_claim_slots_sum = 0
+    false_cov_q_eligible = 0
+    false_cov_q_hit = 0
     predicted_claim_sum = 0
     tp_conflict = fp_conflict = fn_conflict = 0
     missing_ev_target = 0
@@ -426,6 +445,25 @@ def compute_all_metrics(
         unsupported_claim_sum += unsup_all
         predicted_claim_sum += res.predicted_claim_count
         false_covered_sum += res.false_covered_count
+        # Align denominator slots with predicted excess claims on unsupported/partial items so
+        # multi-claim decomposition keeps numerator and denominator in identical units.
+        pred_core = res.covered_core_claims + res.missing_core_claims + res.conflicting_core_claims
+        if q.expected_claims:
+            pred_unsup_core = (
+                max(0, pred_core - sup_core) if (unsup_all > 0 or not q.corpus_answerable) else 0
+            )
+        else:
+            pred_unsup_core = pred_core if not q.corpus_answerable else 0
+        q_unsup_slots = max(unsup_all, pred_unsup_core, res.false_covered_count)
+        unsupported_claim_slots_sum += q_unsup_slots
+        if (
+            unsup_all > 0
+            or (not q.corpus_answerable and pred_unsup_core > 0)
+            or res.false_covered_count > 0
+        ):
+            false_cov_q_eligible += 1
+            if res.false_covered_count > 0:
+                false_cov_q_hit += 1
         verifier_valid_sum += res.verifier_pairs_valid
         verifier_total_sum += res.verifier_pairs_total
 
@@ -550,7 +588,9 @@ def compute_all_metrics(
     unsup_assert_rate = _safe_div(unsupported_assert_sum, total_assert_sum)
     faithfulness = round(1.0 - unsup_assert_rate, 4) if unsup_assert_rate is not None else None
 
-    false_cov_den = unsupported_claim_sum if unsupported_claim_sum > 0 else predicted_claim_sum
+    false_cov_den = (
+        unsupported_claim_slots_sum if unsupported_claim_slots_sum > 0 else predicted_claim_sum
+    )
     val_struct_rate = _safe_div(verifier_valid_sum, verifier_total_sum)
     total_cache_lookups = cache_hits_total + cache_misses_total
 
@@ -582,6 +622,8 @@ def compute_all_metrics(
             "verifier_structural_validity_rate": val_struct_rate,
             "claim_verification_accuracy": val_struct_rate,
             "false_covered_rate": _safe_div(false_covered_sum, false_cov_den),
+            "false_covered_question_rate": _safe_div(false_cov_q_hit, false_cov_q_eligible),
+            "false_covered_gold_claim_ratio": _safe_div(false_covered_sum, unsupported_claim_sum),
             "contradiction_precision": c_prec,
             "contradiction_recall": c_rec,
             "contradiction_f1": c_f1,

@@ -14,7 +14,9 @@ Strict research hygiene:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -368,6 +370,7 @@ def build_llm_client(
     if args.backend == "hf":
         client = HuggingFaceTransformersClient(
             model_name=args.model,
+            revision=getattr(args, "model_revision", None) or "main",
             quantization=args.quantization,
             temperature=0.0,
             num_ctx=args.num_ctx,
@@ -375,6 +378,59 @@ def build_llm_client(
         )
         return client, client.revision, args.quantization
     raise ValueError(f"Unsupported backend: {args.backend}")
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _detect_git_commit() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(ROOT_DIR), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def load_and_verify_frozen_config(
+    config_path: Path,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    """Load a frozen experiment JSON config and verify hashes/prompts strictly."""
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    cfg_prompts = cfg.get("prompt_versions", {})
+    for key, val in cfg_prompts.items():
+        if PROMPT_VERSIONS.get(key) != val:
+            raise ValueError(
+                f"Frozen config prompt mismatch for {key!r}: expected {val!r}, "
+                f"runtime has {PROMPT_VERSIONS.get(key)!r}."
+            )
+
+    expected_hashes: dict[str, str] = cfg.get("dataset_and_manifest_sha256", {})
+    path_overrides: dict[str, Path] = {
+        "data/corpus_manifest.json": args.manifest_path,
+        "data/evaluation/eval_dev.jsonl": args.dev_path,
+        "data/evaluation/eval_test.jsonl": args.test_path,
+    }
+    for rel_path, expected_sha in expected_hashes.items():
+        target = path_overrides.get(rel_path, ROOT_DIR / rel_path)
+        if not target.is_file():
+            raise FileNotFoundError(f"Frozen config artifact missing: {target}")
+        actual_sha = _sha256_file(target)
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"SHA-256 mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}. "
+                "Update dataset hashes only after human sign-off."
+            )
+    return cfg
 
 
 def run_dev_calibration(
@@ -748,6 +804,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-questions", type=int, default=None)
     parser.add_argument("--bootstrap-samples", type=int, default=500)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Optional frozen experiment JSON config to validate hashes and apply frozen threshold/budget.",
+    )
+    parser.add_argument(
+        "--model-revision",
+        default=None,
+        help="Optional HuggingFace revision/commit SHA to pin when backend=hf.",
+    )
     parser.add_argument("--no-resume", action="store_true", help="Restart checkpoints cleanly")
     parser.add_argument(
         "--no-cache",
@@ -798,6 +865,15 @@ def _wrap_split_cached_client(
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    frozen_cfg: dict[str, Any] | None = None
+    if args.config is not None:
+        frozen_cfg = load_and_verify_frozen_config(args.config, args)
+        llm_cfg = frozen_cfg.get("models", {}).get("llm", {})
+        if args.model is None and llm_cfg.get("model_id") and args.backend == "hf":
+            args.model = str(llm_cfg["model_id"])
+        if args.model_revision is None and llm_cfg.get("revision"):
+            args.model_revision = str(llm_cfg["revision"])
+
     if args.model is None:
         if args.backend == "hf":
             args.model = DEFAULT_HF_MODEL_ID
@@ -879,6 +955,14 @@ def main(argv: list[str] | None = None) -> int:
     budget_file = args.output_dir / "matched_budget.json"
     selected_threshold = 0.6
     matched_k, matched_tokens = 8, 1800
+    if frozen_cfg is not None:
+        cal_cfg = frozen_cfg.get("frozen_calibration", {})
+        if "selected_threshold" in cal_cfg:
+            selected_threshold = float(cal_cfg["selected_threshold"])
+        if "matched_top_k" in cal_cfg:
+            matched_k = int(cal_cfg["matched_top_k"])
+        if "matched_max_context_tokens" in cal_cfg:
+            matched_tokens = int(cal_cfg["matched_max_context_tokens"])
 
     resume_flag = not args.no_resume
     if args.stage in {"dry_run", "calibrate_dev", "all"}:
@@ -900,6 +984,21 @@ def main(argv: list[str] | None = None) -> int:
             b_data = json.loads(budget_file.read_text(encoding="utf-8"))
             matched_k = int(b_data.get("matched_top_k", 8))
             matched_tokens = int(b_data.get("matched_max_context_tokens", 1800))
+    elif frozen_cfg is not None:
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        budget_file.write_text(
+            json.dumps(
+                {
+                    "derived_on_split": "dev",
+                    "source": "frozen_evaluation_config",
+                    "selected_threshold": selected_threshold,
+                    "matched_top_k": matched_k,
+                    "matched_max_context_tokens": matched_tokens,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
     if args.stage in {"dry_run", "run_ablations", "all"}:
         ablation_split = (
@@ -948,6 +1047,12 @@ def main(argv: list[str] | None = None) -> int:
         "stage": args.stage,
         "backend": args.backend,
         "model_name": llm_client.model_name,
+        "model_revision_requested": model_rev,
+        "model_revision_resolved": getattr(llm_client, "resolved_revision", model_rev),
+        "git_commit": _detect_git_commit(),
+        "prompt_versions": dict(PROMPT_VERSIONS),
+        "frozen_config_path": str(args.config) if args.config else None,
+        "frozen_config_sha256": _sha256_file(args.config) if args.config else None,
         "is_mocked_dry_run": is_dry_run,
         "selected_threshold": selected_threshold,
         "matched_budget": {"top_k": matched_k, "max_context_tokens": matched_tokens},

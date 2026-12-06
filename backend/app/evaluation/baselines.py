@@ -409,6 +409,35 @@ def _evaluate_assertion_stats(
     return 0, 0, draft_valid
 
 
+def _compute_false_covered_count(
+    question: EvaluationQuestion,
+    *,
+    covered_core: int,
+    active: bool = True,
+) -> int:
+    """Count covered core claims exceeding supported gold claims on unsupported/partial items.
+
+    Uses ``expected_supported`` gold core claims as the allowance even when
+    ``corpus_answerable`` is ``False`` (e.g., partial-corpus items with one supported claim
+    and one missing claim), and never penalizes extra atomic sub-claims on fully supported
+    corpus-answerable questions with zero unsupported gold claims.
+    """
+    if not active or covered_core <= 0:
+        return 0
+    if not question.expected_claims:
+        return covered_core if not question.corpus_answerable else 0
+
+    expected_sup_core = sum(
+        1
+        for c in question.expected_claims
+        if c.expected_supported and c.importance == ClaimImportance.CORE
+    )
+    expected_unsup = sum(1 for c in question.expected_claims if not c.expected_supported)
+    if (expected_unsup > 0 or not question.corpus_answerable) and covered_core > expected_sup_core:
+        return covered_core - expected_sup_core
+    return 0
+
+
 class _StandardBaselineRunner:
     """Shared execution logic for Systems A, B, and C (fair baseline controls)."""
 
@@ -560,8 +589,10 @@ class _StandardBaselineRunner:
             ResponseStatus.AMBIGUOUS_SCHEME.value,
             ResponseStatus.CONFLICTING_EVIDENCE.value,
         }
-        false_cov = (
-            1 if (not question.corpus_answerable and len(chunks) > 0 and not abstained) else 0
+        false_cov = _compute_false_covered_count(
+            question,
+            covered_core=1 if chunks else 0,
+            active=bool(chunks and not abstained),
         )
         cited_docs, cited_pages = (
             _aligned_cited_ids_and_pages(resp.source_citations) if resp else ([], [])
@@ -881,17 +912,11 @@ class AdaptedReasoningRAGRunner:
                         ):
                             rec_r1 += 1
 
-        expected_sup_core = sum(
-            1
-            for c in question.expected_claims
-            if c.expected_supported and c.importance == ClaimImportance.CORE
+        false_cov = _compute_false_covered_count(
+            question,
+            covered_core=covered_core,
+            active=True,
         )
-        if not question.corpus_answerable:
-            false_cov = covered_core
-        elif question.expected_claims and covered_core > expected_sup_core:
-            false_cov = covered_core - expected_sup_core
-        else:
-            false_cov = 0
 
         raw_gen = (
             self.metered_llm.raw_outputs[-1]

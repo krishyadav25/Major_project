@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 from app.core.schemes import SCHEME_DEFINITIONS
 from app.dialogue.models import AssistantTurnResult, DialogueSessionState, utc_now
+from app.evaluation.ablations import STANDARD_ABLATIONS
 from app.evaluation.baselines import (
     AdaptedReasoningRAGRunner,
     MeteredLLMClient,
     _aligned_cited_ids_and_pages,
+    _compute_false_covered_count,
 )
 from app.evaluation.cache import CachedLLMClient, ExactRequestInferenceCache
 from app.evaluation.calibration import calibrate_threshold_on_dev
@@ -1003,3 +1007,227 @@ def test_dev_calibration_cache_reuse_checkpoint_resume_and_dry_run_cli(tmp_path:
         q.annotation_status == AnnotationStatus.PENDING_HUMAN_REVIEW
         for q in mod.load_evaluation_dataset(mod.DEFAULT_DEV_PATH)
     )
+
+
+def test_false_covered_rate_audit_fixes_partial_and_multiclaim_units() -> None:
+    """Audit regression: partial supported claims, multi-claim splits, and DEV threshold 0.8."""
+    # 1. PARTIAL_CORPUS with corpus_answerable=False yet 1 supported claim (pmayg_fam_04 pattern):
+    q_partial_sup = _make_q(
+        "pmayg_partial_sup",
+        answerability=AnswerabilityStatus.PARTIAL_CORPUS,
+        expected_claims=[
+            ExpectedAtomicClaim(
+                claim_index=0,
+                text="Supported PMAY-G rule.",
+                importance="core",
+                gold_doc_ids=["doc1"],
+                gold_pages=[1],
+                expected_supported=True,
+            )
+        ],
+    ).model_copy(update={"corpus_answerable": False})
+    assert _compute_false_covered_count(q_partial_sup, covered_core=1, active=True) == 0
+
+    # 2. PARTIAL_CORPUS with 1 supported + 1 unsupported claim (ssy_fam_07 pattern):
+    q_partial_mix = _make_q(
+        "ssy_partial_mix",
+        answerability=AnswerabilityStatus.PARTIAL_CORPUS,
+        expected_claims=[
+            ExpectedAtomicClaim(
+                claim_index=0,
+                text="Min deposit is Rs. 250.",
+                importance="core",
+                gold_doc_ids=["doc1"],
+                gold_pages=[2],
+                expected_supported=True,
+            ),
+            ExpectedAtomicClaim(
+                claim_index=1,
+                text="Revised 2026 quarterly rate missing.",
+                importance="core",
+                gold_doc_ids=[],
+                gold_pages=[],
+                expected_supported=False,
+            ),
+        ],
+    ).model_copy(update={"corpus_answerable": False})
+    # Covering only supported claim -> 0 false covered; covering both (PassThroughGate) -> 1:
+    assert _compute_false_covered_count(q_partial_mix, covered_core=1, active=True) == 0
+    assert _compute_false_covered_count(q_partial_mix, covered_core=2, active=True) == 1
+
+    # 3. ANSWERABLE_CORPUS decomposed into 2 supported sub-claims must never flag false_covered:
+    q_ans_split = _make_q(
+        "ans_split",
+        answerability=AnswerabilityStatus.ANSWERABLE_CORPUS,
+        expected_claims=[
+            ExpectedAtomicClaim(
+                claim_index=0,
+                text="Single gold fact.",
+                importance="core",
+                gold_doc_ids=["doc1"],
+                gold_pages=[1],
+                expected_supported=True,
+            )
+        ],
+    )
+    assert _compute_false_covered_count(q_ans_split, covered_core=2, active=True) == 0
+
+    # 4. Multi-claim decomposition on UNANSWERABLE under without_sufficiency_gate (2 covered, 1 gold unsup):
+    q_unans = _make_q(
+        "unans_multi",
+        answerability=AnswerabilityStatus.UNANSWERABLE_CORPUS_MISSING,
+        expected_claims=[
+            ExpectedAtomicClaim(
+                claim_index=0,
+                text="Unanswerable fact.",
+                importance="core",
+                gold_doc_ids=[],
+                gold_pages=[],
+                expected_supported=False,
+            )
+        ],
+    )
+    false_cov_unans = _compute_false_covered_count(q_unans, covered_core=2, active=True)
+    assert false_cov_unans == 2
+    r_unans = _make_r(
+        q_unans,
+        ret_docs=["doc1"],
+        ret_pages=[1],
+        cited_docs=["doc1"],
+        cited_pages=[1],
+    ).model_copy(
+        update={
+            "ablation_name": STANDARD_ABLATIONS["without_sufficiency_gate"].name,
+            "predicted_claim_count": 2,
+            "covered_core_claims": 2,
+            "false_covered_count": false_cov_unans,
+        }
+    )
+    r_partial_sup = _make_r(
+        q_partial_sup,
+        ret_docs=["doc1"],
+        ret_pages=[1],
+        cited_docs=["doc1"],
+        cited_pages=[1],
+    ).model_copy(
+        update={"predicted_claim_count": 1, "covered_core_claims": 1, "false_covered_count": 0}
+    )
+
+    m = compute_all_metrics([q_partial_sup, q_unans], [r_partial_sup, r_unans])
+    # Without clamping, unit-aligned denominator bounds false_covered_rate to 1.0 instead of 2.0 (200%)!
+    assert m["reasoning"]["false_covered_rate"] == 1.0
+    assert m["reasoning"]["false_covered_question_rate"] == 1.0
+    assert m["reasoning"]["false_covered_gold_claim_ratio"] == 2.0
+
+    # 5. Threshold sweep tie-breaker still deterministically selects 0.8 when all 5 configs tie:
+    r_unans_safe = r_unans.model_copy(
+        update={
+            "covered_core_claims": 0,
+            "missing_core_claims": 1,
+            "false_covered_count": 0,
+            "abstained": True,
+        }
+    )
+    sweep = {
+        tau: [
+            _make_r(
+                q_ans_split, ret_docs=["doc1"], ret_pages=[1], cited_docs=["doc1"], cited_pages=[1]
+            ).model_copy(update={"covered_core_claims": 1}),
+            r_unans_safe,
+        ]
+        for tau in (0.4, 0.5, 0.6, 0.7, 0.8)
+    }
+    report = calibrate_threshold_on_dev([q_ans_split, q_unans], sweep)
+    assert report.selected_threshold == 0.8
+
+
+def test_frozen_config_and_final_notebook_readiness(tmp_path: Path) -> None:
+    """Validate frozen experiment config hashes, CLI loading, and reproducible Kaggle notebook."""
+    root = Path(__file__).resolve().parents[3]
+    cfg_path = root / "configs" / "final_evaluation_config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["prompt_versions"] == {
+        "decomposition": "v4",
+        "verification": "v2",
+        "generation": "v1",
+    }
+    assert cfg["frozen_calibration"]["selected_threshold"] == 0.8
+    assert cfg["frozen_calibration"]["matched_top_k"] == 3
+    assert cfg["frozen_calibration"]["matched_max_context_tokens"] == 400
+    assert cfg["execution_policy"]["auto_export_private_zip"] is True
+    assert cfg["execution_policy"]["skip_repeated_dev_calibration"] is True
+    assert cfg["execution_policy"]["skip_repeated_dev_ablations"] is True
+
+    # Verify CLI --config validation & summary output in offline mock dry-run
+    script_path = root / "scripts" / "run_evaluation_experiment.py"
+    spec = importlib.util.spec_from_file_location("run_evaluation_experiment_cfg_mod", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["run_evaluation_experiment_cfg_mod"] = mod
+    spec.loader.exec_module(mod)
+
+    # Confirm bad config SHA fails closed
+    bad_cfg_path = tmp_path / "bad_cfg.json"
+    bad_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    bad_cfg["dataset_and_manifest_sha256"]["data/evaluation/eval_test.jsonl"] = "0" * 64
+    bad_cfg_path.write_text(json.dumps(bad_cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        mod.main(
+            [
+                "--stage",
+                "run_test",
+                "--backend",
+                "mock",
+                "--config",
+                str(bad_cfg_path),
+                "--output-dir",
+                str(tmp_path / "fail_out"),
+            ]
+        )
+
+    out_dir = tmp_path / "frozen_dry_run"
+    rc = mod.main(
+        [
+            "--stage",
+            "run_baselines",
+            "--split",
+            "dev",
+            "--backend",
+            "mock",
+            "--config",
+            str(cfg_path),
+            "--max-questions",
+            "1",
+            "--bootstrap-samples",
+            "10",
+            "--allow-pending-annotations",
+            "--output-dir",
+            str(out_dir),
+        ]
+    )
+    assert rc == 0
+    summary = json.loads((out_dir / "experiment_summary.json").read_text(encoding="utf-8"))
+    assert summary["selected_threshold"] == 0.8
+    assert summary["matched_budget"] == {"top_k": 3, "max_context_tokens": 400}
+    assert summary["prompt_versions"] == {
+        "decomposition": "v4",
+        "verification": "v2",
+        "generation": "v1",
+    }
+    assert (out_dir / "matched_budget.json").is_file()
+
+    # Validate final Kaggle notebook JSON, pure Python AST cells, safeguards, and default auto-ZIP
+    nb_path = root / "notebooks" / "kaggle_final_evaluation.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    code_sources = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+    assert len(code_sources) >= 5
+    for idx, src in enumerate(code_sources):
+        ast.parse(src, filename=f"{nb_path.name}::cell_{idx}")
+    joined_code = "\n".join(code_sources)
+    assert "APPROVE_HELD_OUT_TEST = False" in joined_code
+    assert "ALLOW_PENDING_ANNOTATIONS = False" in joined_code
+    assert "AUTO_EXPORT_ZIP = True" in joined_code
+    assert "validate_all_human_approved(all_eval)" in joined_code
+    assert "calibrate_dev" not in joined_code
+    assert "run_ablations" not in joined_code
