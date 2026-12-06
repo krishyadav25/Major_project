@@ -119,20 +119,48 @@ The API will be available at:
 - **Root Liveness Check:** http://127.0.0.1:8000/health
 - **Versioned API Prefix:** http://127.0.0.1:8000/api/v1
 
-### 7. Interactive API Documentation (Swagger / OpenAPI)
+### 7. Install & Run the Frontend (React + Vite + TypeScript)
+```powershell
+# Require Node.js v18+ (verified on v22.15.0 / npm 10.9.2)
+cd frontend
+npm install
+
+# Optional: configure backend URL & request timeout
+Copy-Item .env.example .env.local
+
+# Start development server (http://127.0.0.1:5173)
+npm run dev
+```
+
+Or build and preview the lightweight production bundle:
+```powershell
+cd frontend
+npm run build
+.\node_modules\.bin\vite.cmd preview --host 127.0.0.1 --port 5173
+```
+
+### 8. Interactive API Documentation (Swagger / OpenAPI)
 Once the server is running, open your browser:
+- **Frontend Web App:** http://127.0.0.1:5173
 - **Swagger UI:** http://127.0.0.1:8000/docs
 - **ReDoc UI:** http://127.0.0.1:8000/redoc
 - **OpenAPI JSON:** http://127.0.0.1:8000/openapi.json
 
-### 8. Run Automated Tests
+### 9. Run Automated Tests & Quality Checks
 ```powershell
-# Run the entire offline test suite with coverage (requires no running Ollama)
+# Backend offline tests + coverage (requires no running Ollama)
 pytest --cov=app --cov-report=term-missing backend/tests -q
 
-# Run Ruff lint and formatting verification
+# Backend Ruff checks
 ruff check backend scripts
 ruff format --check backend scripts
+
+# Frontend typecheck, ESLint, Vitest unit tests, and build
+cd frontend
+npm run typecheck
+npm run lint
+npm test
+npm run build
 ```
 
 ## PDF Ingestion Pipeline
@@ -283,9 +311,24 @@ Milestone 6 adds multilingual query understanding, verified deterministic eligib
 }
 ```
 
+## Frontend, Multilingual UX & Voice Integration
+
+Milestone 8 implements the modular React + TypeScript + Tailwind CSS citizen interface (`frontend/src/`), pure in-memory session isolation (never storing applicant inputs in `localStorage`/`sessionStorage`), XSS-safe Markdown & external URL sanitization (`utils/sanitize.ts`), and browser Web Speech controls (`hooks/useSpeechVoice.ts`) alongside lightweight backend local ASR/TTS interfaces (`backend/app/voice/`).
+
+### Usage Highlights
+- **UI Languages (`EN` / `हिन्दी` / `Hinglish`) & Theme Toggle:** Switches interface labels cleanly without translating official document titles or citations.
+- **Grounded Evidence & Eligibility Cards:** Separates verified facts (`[CIT-k]` buttons scrolling to clickable official URL citation cards), eligibility badges (`ELIGIBLE`, `NOT_ELIGIBLE`, `NEED_MORE_INFORMATION`, `INSUFFICIENT_EVIDENCE`), clarification questions, unresolved/conflicting points, and disclaimers.
+- **Voice Support & Limitations:** Uses browser `SpeechRecognition` (`en-IN` / `hi-IN`) and `speechSynthesis` for read-aloud. **Privacy note:** browser speech recognition may transmit audio to external vendor speech services (not strictly offline); therefore, all recognized speech fills an **editable composer input** rather than auto-submitting. Dedicated local Whisper/AI4Bharat weights (`app/voice/adapters.py`) are left optional/uninstalled to protect laptop RAM.
+
+### Troubleshooting
+- **Backend shows `Degraded Mode` or returns HTTP `503`:** Ensure official PDFs and indexes exist (`python scripts/build_knowledge_base.py --stage index`) and `ollama serve` is running with `qwen2.5:3b-instruct`.
+- **Chat request times out on slow CPU turns:** Increase `VITE_CHAT_TIMEOUT_MS` (default `180000` ms) in `frontend/.env.local`.
+- **Voice button says unavailable:** Browser speech recognition requires Chromium/Edge/Safari Web Speech APIs and microphone permissions; typing works cleanly in all browsers.
+- **PowerShell `npm run preview -- --port 5173` path error:** PowerShell 5.1 swallows `--`; run `.\node_modules\.bin\vite.cmd preview --host 127.0.0.1 --port 5173` directly inside `frontend/`.
+
 ### Known Limitations
-- **Local Hardware Concurrency:** Default configuration uses `qwen2.5:3b-instruct` with `MAX_CONCURRENT_INFERENCES=1` (~11 GB peak RAM alongside CPU `BAAI/bge-m3`). Do not run `qwen2.5:7b-instruct` concurrently with `BAAI/bge-m3` on 16 GB laptops; use 7B in a separate higher-RAM evaluation environment.
-- **No Frontend UI or Voice I/O Yet:** Milestone 7 completes the backend REST API and grounded generation contracts; React/Next.js frontend and Whisper/TTS voice layers remain planned for upcoming milestones.
+- **Local Hardware Concurrency:** Default configuration uses `qwen2.5:3b-instruct` with `MAX_CONCURRENT_INFERENCES=1` (~11.6 GB peak RAM alongside CPU `BAAI/bge-m3`). Do not run `qwen2.5:7b-instruct` concurrently with `BAAI/bge-m3` on 16 GB laptops; use 7B in a separate higher-RAM evaluation environment.
+- **Browser vs. Offline Dedicated Speech Models:** Current browser Web Speech integration depends on browser/cloud speech APIs; dedicated offline Whisper/AI4Bharat weights require server-side installation behind `WhisperLocalAdapter` / `IndicTTSAdapter`.
 - **PMAY-G Modified 2024–29 Exclusions & Single-Process Sessions:** PMAY-G returns conservative `INSUFFICIENT_EVIDENCE` until updated Awaas+ exclusion parameters are published/ingested, and `SessionStore` uses TTL-bounded in-memory storage.
 
 ## Team
