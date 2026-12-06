@@ -44,8 +44,11 @@ desktop.ini
 # ========================
 # Data & Models (large files)
 # ========================
+data/raw/*
+!data/raw/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+*.zip
 *.bin
 *.pt
 *.onnx

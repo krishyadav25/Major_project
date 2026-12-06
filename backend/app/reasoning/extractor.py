@@ -10,12 +10,16 @@ original scheme names or citations), maintaining a single global deduplicated
 
 import inspect
 import math
-import re
-import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from app.core.logging import get_logger
+from app.core.schemes import (
+    CANONICAL_SCHEME_ALIASES,
+    UNRESOLVED_PMAY_SCHEME,
+    canonicalize_scheme_name,
+    retrieval_scheme_filter,
+)
 from app.reasoning.models import (
     Claim,
     ClaimType,
@@ -29,175 +33,13 @@ from app.retrieval.models import RetrievalQuery, SearchResult
 
 logger = get_logger(__name__)
 
-# Distinguishable sentinel returned when a PMAY reference is generic/ambiguous
-# (could be PMAY-G rural or PMAY-U urban) so downstream dialogue can clarify.
-UNRESOLVED_PMAY_SCHEME = "PMAY-AMBIGUOUS"
-
-# Canonical scheme metadata tags mapped from common English/Hindi/Hinglish aliases
-# for the supported welfare schemes. Used solely for retrieval pre-filtering;
-# original scheme names and document source citations remain untouched.
-CANONICAL_SCHEME_ALIASES: dict[str, str] = {
-    # 1. PM-Kisan
-    "pm kisan": "PM-Kisan",
-    "pmkisan": "PM-Kisan",
-    "pm kisan yojana": "PM-Kisan",
-    "pm kisan samman nidhi": "PM-Kisan",
-    "pm kisan samman nidhi yojana": "PM-Kisan",
-    "pradhan mantri kisan samman nidhi": "PM-Kisan",
-    "pradhan mantri kisan samman nidhi yojana": "PM-Kisan",
-    "pradhan mantri kisan samman nidhi pm kisan": "PM-Kisan",
-    "पीएम किसान": "PM-Kisan",
-    "पीएम किसान योजना": "PM-Kisan",
-    "पीएम किसान सम्मान निधि": "PM-Kisan",
-    "प्रधानमंत्री किसान सम्मान निधि": "PM-Kisan",
-    "प्रधानमंत्री किसान सम्मान निधि योजना": "PM-Kisan",
-    # 2. Ayushman Bharat (PM-JAY)
-    "ayushman bharat": "Ayushman Bharat",
-    "ayushman bharat yojana": "Ayushman Bharat",
-    "ayushman bharat pm jay": "Ayushman Bharat",
-    "ayushman bharat pmjay": "Ayushman Bharat",
-    "ab pm jay": "Ayushman Bharat",
-    "ab pmjay": "Ayushman Bharat",
-    "pm jay": "Ayushman Bharat",
-    "pmjay": "Ayushman Bharat",
-    "pradhan mantri jan arogya yojana": "Ayushman Bharat",
-    "pradhan mantri jan arogya yojana pm jay": "Ayushman Bharat",
-    "ayushman": "Ayushman Bharat",
-    "आयुष्मान भारत": "Ayushman Bharat",
-    "आयुष्मान भारत योजना": "Ayushman Bharat",
-    "प्रधानमंत्री जन आरोग्य योजना": "Ayushman Bharat",
-    # 3. PM Mudra Yojana
-    "pm mudra yojana": "PM Mudra Yojana",
-    "pm mudra": "PM Mudra Yojana",
-    "mudra": "PM Mudra Yojana",
-    "mudra yojana": "PM Mudra Yojana",
-    "mudra loan": "PM Mudra Yojana",
-    "pmmy": "PM Mudra Yojana",
-    "pradhan mantri mudra yojana": "PM Mudra Yojana",
-    "pradhan mantri mudra yojana pmmy": "PM Mudra Yojana",
-    "पीएम मुद्रा योजना": "PM Mudra Yojana",
-    "प्रधानमंत्री मुद्रा योजना": "PM Mudra Yojana",
-    "मुद्रा योजना": "PM Mudra Yojana",
-    # 4a. PMAY-G (Explicit Rural only)
-    "pmay g": "PMAY-G",
-    "pmayg": "PMAY-G",
-    "pmay gramin": "PMAY-G",
-    "pmay rural": "PMAY-G",
-    "pmay g gramin": "PMAY-G",
-    "pm awas gramin": "PMAY-G",
-    "pm awaas gramin": "PMAY-G",
-    "pm awas yojana gramin": "PMAY-G",
-    "pm awas yojana rural": "PMAY-G",
-    "pm awas yojana rural pmay g": "PMAY-G",
-    "pm awaas yojana gramin": "PMAY-G",
-    "pm awaas yojana rural": "PMAY-G",
-    "pm awaas yojana gramin pmay g": "PMAY-G",
-    "pradhan mantri awas yojana gramin": "PMAY-G",
-    "pradhan mantri awas yojana rural": "PMAY-G",
-    "pradhan mantri awas yojana gramin pmay g": "PMAY-G",
-    "pradhan mantri awaas yojana gramin": "PMAY-G",
-    "pradhan mantri awaas yojana rural": "PMAY-G",
-    "pradhan mantri awaas yojana gramin pmay g": "PMAY-G",
-    "पीएमएवाई जी": "PMAY-G",
-    "पीएमएवाई ग्रामीण": "PMAY-G",
-    "पीएम आवास योजना ग्रामीण": "PMAY-G",
-    "प्रधानमंत्री आवास योजना ग्रामीण": "PMAY-G",
-    "प्रधान मंत्री आवास योजना ग्रामीण": "PMAY-G",
-    # 4b. PMAY-U (Explicit Urban only)
-    "pmay u": "PMAY-U",
-    "pmayu": "PMAY-U",
-    "pmay urban": "PMAY-U",
-    "pmay shahri": "PMAY-U",
-    "pmay shehri": "PMAY-U",
-    "pmay u urban": "PMAY-U",
-    "pm awas urban": "PMAY-U",
-    "pm awaas urban": "PMAY-U",
-    "pm awas yojana urban": "PMAY-U",
-    "pm awas yojana shahri": "PMAY-U",
-    "pm awas yojana urban pmay u": "PMAY-U",
-    "pm awaas yojana urban": "PMAY-U",
-    "pm awaas yojana shahri": "PMAY-U",
-    "pm awaas yojana urban pmay u": "PMAY-U",
-    "pradhan mantri awas yojana urban": "PMAY-U",
-    "pradhan mantri awas yojana shahri": "PMAY-U",
-    "pradhan mantri awas yojana urban pmay u": "PMAY-U",
-    "pradhan mantri awaas yojana urban": "PMAY-U",
-    "pradhan mantri awaas yojana shahri": "PMAY-U",
-    "pradhan mantri awaas yojana urban pmay u": "PMAY-U",
-    "पीएमएवाई यू": "PMAY-U",
-    "पीएमएवाई शहरी": "PMAY-U",
-    "पीएम आवास योजना शहरी": "PMAY-U",
-    "प्रधानमंत्री आवास योजना शहरी": "PMAY-U",
-    "प्रधान मंत्री आवास योजना शहरी": "PMAY-U",
-    # 4c. Ambiguous generic PMAY (must NOT silently default to PMAY-G or PMAY-U)
-    "pmay": UNRESOLVED_PMAY_SCHEME,
-    "pm awas": UNRESOLVED_PMAY_SCHEME,
-    "pm awaas": UNRESOLVED_PMAY_SCHEME,
-    "pm awas yojana": UNRESOLVED_PMAY_SCHEME,
-    "pm awas yojana pmay": UNRESOLVED_PMAY_SCHEME,
-    "pm awaas yojana": UNRESOLVED_PMAY_SCHEME,
-    "pm awaas yojana pmay": UNRESOLVED_PMAY_SCHEME,
-    "pradhan mantri awas yojana": UNRESOLVED_PMAY_SCHEME,
-    "pradhan mantri awas yojana pmay": UNRESOLVED_PMAY_SCHEME,
-    "pradhan mantri awaas yojana": UNRESOLVED_PMAY_SCHEME,
-    "pradhan mantri awaas yojana pmay": UNRESOLVED_PMAY_SCHEME,
-    "awas yojana": UNRESOLVED_PMAY_SCHEME,
-    "awaas yojana": UNRESOLVED_PMAY_SCHEME,
-    "पीएम आवास": UNRESOLVED_PMAY_SCHEME,
-    "पीएम आवास योजना": UNRESOLVED_PMAY_SCHEME,
-    "पीएमएवाई": UNRESOLVED_PMAY_SCHEME,
-    "प्रधानमंत्री आवास योजना": UNRESOLVED_PMAY_SCHEME,
-    "प्रधान मंत्री आवास योजना": UNRESOLVED_PMAY_SCHEME,
-    "आवास योजना": UNRESOLVED_PMAY_SCHEME,
-    # 5. Sukanya Samriddhi Yojana
-    "sukanya samriddhi yojana": "Sukanya Samriddhi Yojana",
-    "sukanya samriddhi": "Sukanya Samriddhi Yojana",
-    "sukanya samriddhi account": "Sukanya Samriddhi Yojana",
-    "sukanya yojana": "Sukanya Samriddhi Yojana",
-    "ssy": "Sukanya Samriddhi Yojana",
-    "सुकन्या समृद्धि योजना": "Sukanya Samriddhi Yojana",
-    "सुकन्या समृद्धि": "Sukanya Samriddhi Yojana",
-}
-
-
-def _normalize_scheme_key(raw_name: str) -> str:
-    """Normalize casing, punctuation, hyphens, and whitespace for alias matching."""
-    composed = unicodedata.normalize("NFC", raw_name).lower()
-    cleaned = re.sub(r"[-_/.,()\[\]:]+", " ", composed)
-    return re.sub(r"\s+", " ", cleaned).strip()
-
-
-def canonicalize_scheme_name(scheme_name: str | None) -> str | None:
-    """Map supported scheme aliases to canonical identifiers or unresolved markers.
-
-    Returns:
-        - ``None`` for ``None`` or blank inputs.
-        - Canonical tag (``PMAY-G``, ``PMAY-U``, ``PM-Kisan``, etc.) when unambiguous.
-        - ``UNRESOLVED_PMAY_SCHEME`` (``"PMAY-AMBIGUOUS"``) for generic PMAY strings
-          that omit rural/urban scope so callers can request clarification without
-          guessing applicant location.
-        - Original trimmed string unchanged for custom/unrecognized scheme names.
-    """
-    if scheme_name is None:
-        return None
-    stripped = scheme_name.strip()
-    if not stripped:
-        return None
-    key = _normalize_scheme_key(stripped)
-    return CANONICAL_SCHEME_ALIASES.get(key, stripped)
-
-
-def retrieval_scheme_filter(scheme_name: str | None) -> str | None:
-    """Return the metadata filter value to pass to ``HybridRetriever.retrieve()``.
-
-    Converts ``UNRESOLVED_PMAY_SCHEME`` into ``None`` (unfiltered retrieval) so
-    ambiguous PMAY queries can surface both ``PMAY-G`` and ``PMAY-U`` passages
-    without silently guessing one scheme over the other.
-    """
-    canonical = canonicalize_scheme_name(scheme_name)
-    if canonical == UNRESOLVED_PMAY_SCHEME:
-        return None
-    return canonical
+# Re-exported from ``app.core.schemes`` for backward compatibility across callers.
+__all_scheme_exports__ = (
+    CANONICAL_SCHEME_ALIASES,
+    UNRESOLVED_PMAY_SCHEME,
+    canonicalize_scheme_name,
+    retrieval_scheme_filter,
+)
 
 
 @runtime_checkable

@@ -8,6 +8,8 @@ Coordinates:
 - Scheme metadata filtering.
 """
 
+from typing import Any
+
 from app.ingestion.models import TextChunk
 from app.retrieval.dense import ChromaDenseRetriever
 from app.retrieval.fusion import reciprocal_rank_fusion
@@ -62,6 +64,22 @@ class HybridRetriever:
         dense_count = self.dense_retriever.delete_document(doc_id)
         sparse_count = self.sparse_retriever.delete_document(doc_id)
         return {"dense": dense_count, "sparse": sparse_count}
+
+    def verify_index_consistency(self) -> dict[str, Any]:
+        """Verify count and exact chunk-ID parity between dense and sparse stores."""
+        dense_ids = set(self.dense_retriever.list_chunk_ids())
+        sparse_ids = set(self.sparse_retriever.list_chunk_ids())
+        missing_in_dense = sorted(sparse_ids - dense_ids)
+        missing_in_sparse = sorted(dense_ids - sparse_ids)
+        return {
+            "consistent": (not missing_in_dense and not missing_in_sparse),
+            "dense_count": len(dense_ids),
+            "sparse_count": len(sparse_ids),
+            "missing_in_dense_count": len(missing_in_dense),
+            "missing_in_sparse_count": len(missing_in_sparse),
+            "missing_in_dense_sample": missing_in_dense[:10],
+            "missing_in_sparse_sample": missing_in_sparse[:10],
+        }
 
     def retrieve(
         self,

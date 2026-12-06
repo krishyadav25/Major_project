@@ -177,6 +177,33 @@ chunks = ingest_pdf(
 )
 ```
 
+## Official Government Knowledge Base (Reproducible Setup)
+
+Official Indian government scheme PDFs are **excluded from Git tracking** (`data/raw/*`, `data/processed/*`) because source portals do not grant explicit blanket redistribution permission. Instead, verified source URLs, publication/amendment metadata, and SHA-256 checksums are versioned in `data/corpus_manifest.json` alongside canonical scheme identifiers in `configs/scheme_registry.json`.
+
+### Covered Schemes
+- `PM-Kisan` — Operational Guidelines (2020) & Lok Sabha Q.2589 (2025)
+- `Ayushman Bharat` (PM-JAY) — Beneficiary Identification Guidelines & Rajya Sabha Q.1711 Vay Vandana 70+ expansion (2024)
+- `PM Mudra Yojana` (PMMY) — RS Q.3604 / LS Q.2415 (Shishu, Kishor, Tarun, Tarun Plus) & MUDRA PLI Eligibility Criteria
+- `PMAY-G` — Framework for Implementation & LS Q.5003 Phase-II (2024–29) *(kept strictly distinct from PMAY-U)*
+- `Sukanya Samriddhi Yojana` (SSY) — Consolidated Scheme Rules (2019/2020) & 2024 G.S.R. 109(E) 8.2% Gazette Notification
+
+### Build Local Corpus & Persistent Indexes
+
+```powershell
+# 1. Verify already-downloaded local PDFs against SHA-256 checksums
+python scripts/build_knowledge_base.py --stage verify
+
+# 2. Download missing official PDFs (from verified URLs), ingest, build ChromaDB + BM25, and run smoke checks
+python scripts/build_knowledge_base.py --stage all
+
+# Or run indexing + smoke tests separately once data/raw/ is populated:
+python scripts/build_knowledge_base.py --stage index
+python scripts/build_knowledge_base.py --stage smoke
+```
+
+Generated persistent indexes (`data/processed/chroma_db/`, `data/processed/bm25_index.json`) and local PDFs remain untracked outside Git.
+
 ## Team
 
 - **Krish Yadav** (500121939)

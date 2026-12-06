@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pymupdf as fitz  # PyMuPDF ≥ 1.24 recommends `import pymupdf`
 
+from app.core.schemes import resolve_ingestion_scheme_name
 from app.ingestion.models import (
     DocumentMetadata,
     ExtractedPage,
@@ -45,6 +46,7 @@ def extract_pdf(
         RuntimeError: When PyMuPDF cannot open or parse the file.
     """
     path = Path(filepath).resolve()
+    canonical_scheme = resolve_ingestion_scheme_name(scheme_name)
 
     # --- Path validation ---
     if not path.exists():
@@ -73,7 +75,7 @@ def extract_pdf(
         content_hash = compute_content_hash(path.read_bytes())
         doc_id = make_doc_id(
             path,
-            prefix=scheme_name,
+            prefix=canonical_scheme,
             content_hash=content_hash if use_content_hash else None,
         )
         pages: list[ExtractedPage] = []
@@ -103,7 +105,7 @@ def extract_pdf(
         filepath=str(path),
         page_count=page_count,
         is_scanned=is_scanned,
-        scheme_name=scheme_name,
+        scheme_name=canonical_scheme,
         content_hash=content_hash,
     )
 

@@ -56,6 +56,13 @@ class ChromaDenseRetriever:
         """Return the number of vectors stored in the collection."""
         return self._collection.count()
 
+    def list_chunk_ids(self) -> list[str]:
+        """Return all chunk IDs currently stored in the dense collection."""
+        if self._collection.count() == 0:
+            return []
+        payload = self._collection.get(include=[])
+        return sorted(str(cid) for cid in payload.get("ids", []))
+
     def index_chunks(self, chunks: list[TextChunk]) -> int:
         """Index or update text chunks in the ChromaDB collection.
 

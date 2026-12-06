@@ -187,6 +187,14 @@ class BM25Retriever:
 
         return self.index_chunks(chunks)
 
+    def count(self) -> int:
+        """Return the number of chunks currently stored in the BM25 index."""
+        return len(self.chunks)
+
+    def list_chunk_ids(self) -> list[str]:
+        """Return all chunk IDs currently stored in the BM25 index."""
+        return sorted(self._chunk_map.keys())
+
     @classmethod
     def from_json(
         cls,
