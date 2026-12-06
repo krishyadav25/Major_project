@@ -31,6 +31,7 @@ from app.ingestion.manifest import (
     load_corpus_manifest,
 )
 from app.reasoning.models import (
+    ClaimStatus,
     OverallSufficiency,
     ReasoningResult,
     VerificationLabel,
@@ -152,10 +153,21 @@ class GroundedAnswerGenerator:
             claims_by_id = {c.claim_id: c for c in rr.decomposition.claims}
             claim_status_by_id = {r.claim_id: r for r in rr.gate_decision.per_claim}
 
-            # Include validated supporting documentary verifications strictly
+            # Include strictly validated supporting documentary verifications that were
+            # accepted by the sufficiency gate (or confident valid conflict evidence).
             for vr in rr.verifications:
                 if not vr.is_valid or vr.label != VerificationLabel.SUPPORTS:
                     continue
+                gate_rec = claim_status_by_id.get(vr.claim_id)
+                if gate_rec is not None:
+                    if gate_rec.status == ClaimStatus.MISSING:
+                        continue
+                    if (
+                        gate_rec.status == ClaimStatus.COVERED
+                        and gate_rec.supporting_evidence
+                        and vr.evidence_id not in gate_rec.supporting_evidence
+                    ):
+                        continue
                 chunk = rr.chunk_store.get(vr.chunk_id)
                 if chunk is None:
                     continue
@@ -219,7 +231,16 @@ class GroundedAnswerGenerator:
             for missing_cid in rr.gate_decision.missing_core_claims:
                 c_obj = claims_by_id.get(missing_cid)
                 gate_rec = claim_status_by_id.get(missing_cid)
-                if c_obj is not None:
+                if gate_rec is not None and gate_rec.invalid_evidence_count > 0:
+                    if c_obj is not None:
+                        unresolved.append(
+                            f"Unverified documentary point ({gate_rec.status_reason}; failed validation): {c_obj.text}"
+                        )
+                    else:
+                        unresolved.append(
+                            f"Unverified documentary point ({gate_rec.status_reason}): {gate_rec.status_reason}"
+                        )
+                elif c_obj is not None:
                     unresolved.append(f"Unverified documentary point: {c_obj.text}")
                 elif gate_rec is not None:
                     unresolved.append(f"Unverified documentary point: {gate_rec.status_reason}")
@@ -510,6 +531,11 @@ class GroundedAnswerGenerator:
             )
 
         facts, citations, unresolved, has_conflict = self._extract_facts_and_unresolved(turn_result)
+        rr = turn_result.reasoning_result
+        if rr is not None and not rr.validation_passed:
+            warnings.append(
+                "One or more candidate verification results failed strict validation and were excluded."
+            )
         sufficiency = self._compute_sufficiency(turn_result, facts, unresolved, has_conflict)
         ea = turn_result.eligibility_assessment
         limitations = list(ea.coverage_gaps) if ea else []

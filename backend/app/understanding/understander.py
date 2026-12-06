@@ -66,7 +66,6 @@ _PURE_HINGLISH_MARKERS = frozenset(
         "sakta",
         "sakti",
         "parivar",
-        "beti",
         "ladki",
         "makan",
         "ghar",
@@ -186,7 +185,13 @@ _QUERY_TERM_GLOSSARY: tuple[tuple[str, str], ...] = (
 def _detect_language(text: str) -> str:
     if any("\u0900" <= ch <= "\u097f" for ch in text):
         return "hi"
-    tokens = set(re.findall(r"[a-z]+", text.lower()))
+    raw_tokens = re.findall(r"[a-zA-Z]+", text)
+    skip_caps_acronyms = not text.isupper()
+    tokens = {
+        tok.lower()
+        for tok in raw_tokens
+        if not (skip_caps_acronyms and tok.isupper() and len(tok) >= 2)
+    }
     if tokens & _PURE_HINGLISH_MARKERS:
         return "hinglish"
     return "en"

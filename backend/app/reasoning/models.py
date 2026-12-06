@@ -119,6 +119,38 @@ class Claim(BaseModel):
         default=None,
         description="Original question phrase from which this item was derived.",
     )
+    target_entity: str | None = Field(
+        default=None,
+        description="Specific scheme, program, or entity targeted by the claim.",
+    )
+    requested_attribute: str | None = Field(
+        default=None,
+        description="Specific fact, rule, limit, document, or condition requested.",
+    )
+    requested_units: str | None = Field(
+        default=None,
+        description="Expected measurement unit (e.g. rupees, %, years, hectares) if applicable.",
+    )
+    requested_cadence: str | None = Field(
+        default=None,
+        description="Expected period or recurrence (e.g. per year, monthly, one-time) if applicable.",
+    )
+
+    @field_validator(
+        "target_entity",
+        "requested_attribute",
+        "requested_units",
+        "requested_cadence",
+        mode="before",
+    )
+    @classmethod
+    def _clean_optional_constraint(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            stripped = v.strip()
+            return stripped or None
+        return str(v).strip() or None
 
     @field_validator("claim_id")
     @classmethod

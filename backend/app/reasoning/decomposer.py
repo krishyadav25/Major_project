@@ -50,20 +50,23 @@ _HINGLISH_MARKERS = frozenset(
         "kitna",
         "kitni",
         "kitne",
-        "yojana",
-        "yojna",
-        "kisan",
         "paise",
         "paisa",
         "zameen",
         "jameen",
         "milta",
         "milti",
+        "milte",
         "milenge",
         "milega",
+        "milegi",
         "patra",
+        "paatra",
+        "patrata",
+        "yogya",
         "hai",
         "hain",
+        "hoon",
         "mere",
         "meri",
         "mera",
@@ -72,11 +75,38 @@ _HINGLISH_MARKERS = frozenset(
         "chahiye",
         "sakte",
         "sakta",
+        "sakti",
         "parivar",
-        "beti",
         "makan",
         "ghar",
         "mein",
+        "tahat",
+        "zaroori",
+        "salana",
+        "saal",
+        "mahina",
+        "mahine",
+        "kist",
+        "byaj",
+        "nahi",
+        "nahin",
+        "batao",
+        "bataiye",
+        "kaun",
+        "kahan",
+        "kab",
+        "aavedan",
+        "dastawez",
+        "umar",
+        "umr",
+        "karne",
+        "liye",
+        "ke",
+        "ki",
+        "ko",
+        "kheti",
+        "dukandaar",
+        "bachi",
     }
 )
 
@@ -106,10 +136,22 @@ def _is_source_phrase_traceable(source_phrase: str, question: str) -> bool:
 
 
 def detect_question_language(question: str) -> str:
-    """Deterministically detect 'hi', 'hinglish', or 'en' from surface text."""
+    """Deterministically detect 'hi', 'hinglish', or 'en' from surface text.
+
+    Devanagari characters always resolve to Hindi ('hi'). Pure Latin-script text
+    is never classified as Hindi ('hi'), and uppercase acronyms (e.g. 'PM',
+    'KYC', 'SECC') are ignored unless the entire question is uppercase so
+    English questions mentioning Indian scheme names stay 'en'.
+    """
     if _DEVANAGARI_RE.search(question):
         return "hi"
-    latin_tokens = set(re.findall(r"[a-zA-Z]+", question.lower()))
+    raw_tokens = re.findall(r"[a-zA-Z]+", question)
+    skip_caps_acronyms = not question.isupper()
+    latin_tokens = {
+        tok.lower()
+        for tok in raw_tokens
+        if not (skip_caps_acronyms and tok.isupper() and len(tok) >= 2)
+    }
     if latin_tokens & _HINGLISH_MARKERS:
         return "hinglish"
     return "en"
@@ -125,6 +167,10 @@ class _RawClaimPayload(BaseModel):
     search_query: str | None = None
     scheme_name: str | None = None
     source_phrase: str | None = None
+    target_entity: str | None = None
+    requested_attribute: str | None = None
+    requested_units: str | None = None
+    requested_cadence: str | None = None
 
     @field_validator("text", "original_text")
     @classmethod
@@ -133,7 +179,16 @@ class _RawClaimPayload(BaseModel):
             raise ValueError(f"{info.field_name} must be a non-empty string.")
         return v.strip()
 
-    @field_validator("search_query", "scheme_name", "source_phrase", mode="before")
+    @field_validator(
+        "search_query",
+        "scheme_name",
+        "source_phrase",
+        "target_entity",
+        "requested_attribute",
+        "requested_units",
+        "requested_cadence",
+        mode="before",
+    )
     @classmethod
     def normalize_optional_strings(cls, v: Any) -> str | None:
         if v is None:
@@ -176,12 +231,14 @@ class _RawDecompositionPayload(BaseModel):
         return normalized
 
 
-def get_decomposition_json_schema() -> dict[str, Any]:
-    """Build an Ollama-compatible JSON Schema derived from ``_RawDecompositionPayload``.
+def get_decomposition_json_schema(prompt_version: str | None = None) -> dict[str, Any]:
+    """Build an Ollama/HF-compatible JSON Schema derived from ``_RawDecompositionPayload``.
 
     Flattens Pydantic ``$defs`` and enforces explicit required fields on both the
-    outer envelope and each claim item so Ollama's structured-output grammar emits
-    all fields reliably while preserving Pydantic validation on the Python side.
+    outer envelope and each claim item. For ``prompt_version == "v4"``, also
+    exposes optional structured constraint properties (``target_entity``,
+    ``requested_attribute``, ``requested_units``, ``requested_cadence``) while
+    keeping legacy schemas identical for prior prompt versions.
     """
     raw_schema = _RawDecompositionPayload.model_json_schema()
     defs = raw_schema.get("$defs", {})
@@ -203,6 +260,15 @@ def get_decomposition_json_schema() -> dict[str, Any]:
         "scheme_name": nullable_str,
         "source_phrase": nullable_str,
     }
+    if prompt_version == "v4":
+        claim_properties.update(
+            {
+                "target_entity": nullable_str,
+                "requested_attribute": nullable_str,
+                "requested_units": nullable_str,
+                "requested_cadence": nullable_str,
+            }
+        )
     # Verify schema keys stay synchronized with _RawClaimPayload.model_json_schema().
     for key in claim_properties:
         if key not in raw_claim_props:
@@ -311,13 +377,12 @@ class ClaimDecomposer:
         except ValidationError as exc:
             raise ValueError(f"Decomposition schema validation failed: {exc}") from exc
 
-        # Ensure Devanagari Hindi questions are not misclassified as English.
+        # Enforce deterministic script/surface language invariant:
+        # Devanagari script -> 'hi'; zero-Devanagari text can NEVER become 'hi'
+        # and English scheme queries cannot drift into 'hinglish'.
+        has_devanagari = bool(_DEVANAGARI_RE.search(question))
         surface_lang = detect_question_language(question)
-        language = payload.language
-        if surface_lang == "hi" and language == "en":
-            language = "hi"
-        elif surface_lang == "hinglish" and language == "en":
-            language = "hinglish"
+        language = "hi" if has_devanagari else surface_lang
 
         hint_clean = scheme_hint.strip() if scheme_hint and scheme_hint.strip() else None
         claims: list[Claim] = []
@@ -354,6 +419,10 @@ class ClaimDecomposer:
                     search_query=item.search_query,
                     scheme_name=item.scheme_name or hint_clean,
                     source_phrase=item.source_phrase,
+                    target_entity=item.target_entity or item.scheme_name or hint_clean,
+                    requested_attribute=item.requested_attribute,
+                    requested_units=item.requested_units,
+                    requested_cadence=item.requested_cadence,
                 )
             )
 
@@ -398,7 +467,7 @@ class ClaimDecomposer:
         model_used = self.client.model_name
 
         schema_arg = (
-            get_decomposition_json_schema()
+            get_decomposition_json_schema(prompt_version=self.prompt_version)
             if (self.use_structured_output and _supports_kwarg(self.client.generate, "json_schema"))
             else None
         )

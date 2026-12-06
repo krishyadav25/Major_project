@@ -334,7 +334,13 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         num_predict: int | None = None,
         **kwargs: Any,
     ) -> LLMGenerationResult:
-        """Run deterministic CausalLM generation matching ``BaseLLMClient``."""
+        """Run CausalLM generation matching ``BaseLLMClient``.
+
+        Uses prompt-enforced JSON schema directives plus post-generation JSON
+        extraction and strict upstream Pydantic validation/retry (not token-level
+        grammar/FSM constrained decoding). Detects input prompt truncation and
+        records JSON parse diagnostics cleanly in ``raw_envelope``.
+        """
         del kwargs  # Reserved for caller compatibility
         if not prompt or not prompt.strip():
             raise ValueError("prompt must not be empty.")
@@ -349,10 +355,25 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         eff_predict = self.num_predict if num_predict is None else int(num_predict)
 
         effective_system = system_prompt or ""
-        if json_schema is not None and "json" not in prompt.lower():
+        if json_schema is not None:
+            compact_schema = json.dumps(json_schema, separators=(",", ":"), ensure_ascii=False)
+            schema_directive = (
+                "Return ONLY a single valid JSON object conforming strictly to this JSON Schema "
+                "(no markdown fences, no commentary):\n"
+                f"{compact_schema}"
+            )
+            if compact_schema not in effective_system and compact_schema not in prompt:
+                effective_system = (
+                    f"{effective_system}\n\n{schema_directive}"
+                    if effective_system
+                    else schema_directive
+                )
+        elif json_mode and "json" not in effective_system.lower() and "json" not in prompt.lower():
             effective_system = (
-                f"{effective_system}\nReturn ONLY valid JSON conforming strictly to the requested schema."
-            ).strip()
+                f"{effective_system}\n\nReturn ONLY a single valid JSON object."
+                if effective_system
+                else "Return ONLY a single valid JSON object."
+            )
 
         rendered_prompt = _format_chat_prompt(tokenizer, prompt, effective_system or None)
 
@@ -364,6 +385,34 @@ class HuggingFaceTransformersClient(BaseLLMClient):
                     cuda.reset_peak_memory_stats(dev_i)
             except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug("Ignoring peak memory reset failure: %s", exc)
+
+        full_input_len: int | None = None
+        prompt_truncated = False
+        try:
+            untrunc = tokenizer(rendered_prompt, truncation=False)
+            raw_ids = untrunc.get("input_ids") if hasattr(untrunc, "get") else untrunc["input_ids"]
+            if raw_ids is not None:
+                if hasattr(raw_ids, "shape"):
+                    full_input_len = int(raw_ids.shape[-1])
+                elif (
+                    isinstance(raw_ids, (list, tuple))
+                    and raw_ids
+                    and isinstance(raw_ids[0], (list, tuple))
+                ):
+                    full_input_len = len(raw_ids[0])
+                elif hasattr(raw_ids, "__len__"):
+                    full_input_len = len(raw_ids)
+                if full_input_len is not None and full_input_len > eff_ctx:
+                    prompt_truncated = True
+                    logger.warning(
+                        "HuggingFace prompt truncated from %d to %d tokens for model %r.",
+                        full_input_len,
+                        eff_ctx,
+                        self._model_name,
+                    )
+        except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+            logger.debug("Untruncated prompt length inspection skipped: %s", exc)
+            full_input_len = None
 
         t_start = time.perf_counter()
         try:
@@ -421,11 +470,22 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         if not raw_text.strip():
             raise OllamaResponseError(f"Model {self._model_name!r} returned empty completion text.")
 
-        clean_text = (
-            _extract_clean_json_text(raw_text)
-            if (json_mode or json_schema is not None)
-            else raw_text.strip()
-        )
+        expects_json = json_mode or json_schema is not None
+        clean_text = _extract_clean_json_text(raw_text) if expects_json else raw_text.strip()
+        json_parse_ok: bool | None = None
+        json_parse_error: str | None = None
+        if expects_json:
+            try:
+                json.loads(clean_text)
+                json_parse_ok = True
+            except json.JSONDecodeError as exc:
+                json_parse_ok = False
+                json_parse_error = f"{exc.msg} (pos {exc.pos})"
+                logger.warning(
+                    "HuggingFace structured JSON output failed pre-validation parse for %r: %s",
+                    self._model_name,
+                    json_parse_error,
+                )
 
         peak_gpu_mb: float | None = None
         if cuda_active and hasattr(cuda, "max_memory_allocated"):
@@ -448,8 +508,19 @@ class HuggingFaceTransformersClient(BaseLLMClient):
                 "backend": "huggingface_transformers",
                 "model_revision": self.resolved_revision,
                 "quantization": self.effective_quantization,
+                "structured_output_mode": (
+                    "prompt_schema_and_post_parse"
+                    if json_schema is not None
+                    else ("prompt_json_and_post_parse" if json_mode else "free_text")
+                ),
+                "prompt_truncated": prompt_truncated,
+                "prompt_token_count_full": (
+                    full_input_len if full_input_len is not None else input_len
+                ),
                 "prompt_eval_count": input_len,
                 "eval_count": gen_len,
+                "json_parse_ok": json_parse_ok,
+                "json_parse_error": json_parse_error,
                 "peak_gpu_mb": peak_gpu_mb,
             },
         )

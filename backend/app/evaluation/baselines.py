@@ -661,8 +661,8 @@ class AdaptedReasoningRAGRunner:
         llm_client: BaseLLMClient,
         manifest: CorpusManifest | None = None,
         ablation: AblationConfig | None = None,
-        decomposition_prompt_version: str = "v3",
-        verification_prompt_version: str = "v1",
+        decomposition_prompt_version: str = "v4",
+        verification_prompt_version: str = "v2",
         generation_prompt_version: str = "v1",
         use_eligibility_engine: bool = True,
     ) -> None:

@@ -397,6 +397,9 @@ def run_dev_calibration(
             llm_client=llm_client,
             manifest=manifest,
             ablation=cfg,
+            decomposition_prompt_version=PROMPT_VERSIONS["decomposition"],
+            verification_prompt_version=PROMPT_VERSIONS["verification"],
+            generation_prompt_version=PROMPT_VERSIONS["generation"],
         )
         exp_manifest, _ = executor.run_experiment(
             run_id=f"dev_calibration_{cfg.name}",
@@ -475,6 +478,9 @@ def run_ablation_suite(
             llm_client=llm_client,
             manifest=manifest,
             ablation=frozen_cfg,
+            decomposition_prompt_version=PROMPT_VERSIONS["decomposition"],
+            verification_prompt_version=PROMPT_VERSIONS["verification"],
+            generation_prompt_version=PROMPT_VERSIONS["generation"],
         )
         _, metrics = executor.run_experiment(
             run_id=f"{split.value}_ablation_{frozen_cfg.name}",
@@ -539,7 +545,9 @@ def run_systems_comparison(
             llm_client=llm_client,
             manifest=manifest,
             ablation=full_cfg,
-            generation_prompt_version=gen_ver,
+            decomposition_prompt_version=PROMPT_VERSIONS["decomposition"],
+            verification_prompt_version=PROMPT_VERSIONS["verification"],
+            generation_prompt_version=PROMPT_VERSIONS["generation"],
         ),
     }
 
@@ -632,6 +640,9 @@ def run_gpu_smoke_stage(
         hybrid_retriever=retriever,
         llm_client=llm_client,
         manifest=manifest,
+        decomposition_prompt_version=PROMPT_VERSIONS["decomposition"],
+        verification_prompt_version=PROMPT_VERSIONS["verification"],
+        generation_prompt_version=PROMPT_VERSIONS["generation"],
     )
     smoke_results: list[dict[str, Any]] = []
     for q in smoke_qs:
@@ -664,6 +675,7 @@ def run_gpu_smoke_stage(
         "stage": "gpu_smoke",
         "held_out_test_touched": False,
         "model_name": llm_client.model_name,
+        "prompt_versions": dict(PROMPT_VERSIONS),
         "gpu_profile": gpu_info,
         "dense_index_count": retriever.dense_retriever.count(),
         "bm25_index_count": retriever.sparse_retriever.count(),

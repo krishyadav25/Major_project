@@ -5,6 +5,7 @@ emitting SUPPORTS, CONTRADICTS, NEUTRAL, or ERROR outcomes with strict JSON
 parsing, latency/model tracking, and fail-closed validation posture.
 """
 
+import inspect
 import math
 import time
 from collections.abc import Sequence
@@ -87,6 +88,33 @@ class _RawVerificationPayload(BaseModel):
         return v
 
 
+def get_verification_json_schema() -> dict[str, Any]:
+    """Build a JSON Schema matching ``_RawVerificationPayload`` for structured verification."""
+    return {
+        "type": "object",
+        "properties": {
+            "label": {
+                "type": "string",
+                "enum": [lbl.value for lbl in _AllowedLLMVerificationLabel],
+            },
+            "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "cited_span": {"type": "string"},
+            "reasoning": {"type": "string"},
+        },
+        "required": ["label", "confidence", "cited_span", "reasoning"],
+        "additionalProperties": False,
+    }
+
+
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    """Return True if ``fn`` accepts keyword argument ``name``."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 class ClaimVerifier:
     """Verifies whether retrieved passages support, contradict, or are neutral to claims."""
 
@@ -97,6 +125,8 @@ class ClaimVerifier:
         ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         prompt_version: str = DEFAULT_PROMPT_VERSION,
+        *,
+        use_structured_output: bool = True,
     ) -> None:
         """Initialize the claim verifier.
 
@@ -106,9 +136,12 @@ class ClaimVerifier:
             ollama_base_url: Ollama base URL when creating a default client.
             timeout_seconds: HTTP timeout seconds when creating a default client.
             prompt_version: Registered version string in ``prompts.VERIFICATION_PROMPTS``.
+            use_structured_output: When True and supported by ``llm_client``, pass
+                ``get_verification_json_schema()`` to ``json_schema``.
         """
         get_verification_prompt(prompt_version)  # Validate eagerly.
         self.prompt_version = prompt_version
+        self.use_structured_output = use_structured_output
         self.client: BaseLLMClient = (
             llm_client
             if llm_client is not None
@@ -207,15 +240,30 @@ class ClaimVerifier:
             passage_text=chunk.passage_text,
             source_citation=chunk.source_citation,
             version=self.prompt_version,
+            scheme_name=claim.scheme_name,
+            target_entity=claim.target_entity,
+            requested_attribute=claim.requested_attribute,
+            requested_units=claim.requested_units,
+            requested_cadence=claim.requested_cadence,
         )
 
+        schema_arg = get_verification_json_schema() if self.use_structured_output else None
         try:
-            llm_result = self.client.generate(
-                user_prompt,
-                system_prompt=system_prompt,
-                json_mode=True,
-                temperature=0.0,
-            )
+            if schema_arg is not None and _supports_kwarg(self.client.generate, "json_schema"):
+                llm_result = self.client.generate(  # type: ignore[call-arg]
+                    user_prompt,
+                    system_prompt=system_prompt,
+                    json_mode=True,
+                    json_schema=schema_arg,
+                    temperature=0.0,
+                )
+            else:
+                llm_result = self.client.generate(
+                    user_prompt,
+                    system_prompt=system_prompt,
+                    json_mode=True,
+                    temperature=0.0,
+                )
         except OllamaClientError as exc:
             return self._build_error_result(
                 claim_id=claim.claim_id,
