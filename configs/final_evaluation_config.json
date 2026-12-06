@@ -1,13 +1,22 @@
 {
   "config_version": "1.0.0",
   "experiment_name": "adapted_reasoning_rag_final_heldout_eval",
-  "status": "frozen_pending_human_annotation_signoff",
+  "status": "approved_ready_for_heldout_eval",
+  "approval": {
+    "reviewer": "Pranjal",
+    "date": "2026-12-07",
+    "status": "APPROVED",
+    "annotation_status": "human_approved",
+    "approved_items": 150,
+    "confirmed_checks": 7,
+    "declaration": "I, Pranjal, confirm that I have personally completed the seven dataset review checks against the latest dataset and official source documents, and approve the dataset for formal evaluation."
+  },
   "models": {
     "llm": {
       "model_id": "Qwen/Qwen2.5-7B-Instruct",
-      "revision": "main",
-      "resolved_commit_sha": null,
-      "revision_resolution_policy": "Capture and log exact HuggingFace snapshot SHA at runtime from model.config._commit_hash via HuggingFaceTransformersClient.resolve_model_revision().",
+      "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+      "resolved_commit_sha": "a09a35458c702b33eeacc393d103063234e8bc28",
+      "enforce_immutable_revision": true,
       "quantization": "4bit",
       "bnb_4bit_quant_type": "nf4",
       "bnb_4bit_use_double_quant": true,
@@ -18,8 +27,9 @@
     },
     "embedding": {
       "model_id": "BAAI/bge-m3",
-      "revision": "main",
-      "resolved_commit_sha": null,
+      "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+      "resolved_commit_sha": "5617a9f61b028005a4858fdac845db406aefb181",
+      "enforce_immutable_revision": true,
       "device": "cuda",
       "license": "MIT"
     }
@@ -39,6 +49,7 @@
   "frozen_calibration": {
     "calibration_split": "dev",
     "calibration_runtime_minutes": 28.38,
+    "ablation_runtime_minutes": 24.01,
     "threshold_candidates": [0.4, 0.5, 0.6, 0.7, 0.8],
     "selected_threshold": 0.8,
     "matched_top_k": 3,
@@ -48,9 +59,9 @@
   },
   "dataset_and_manifest_sha256": {
     "data/corpus_manifest.json": "8b4c0c4ab5b1e4387a97b01acfa6c325e1ea88e368dd32c7aa7de0246a1902ef",
-    "data/evaluation/evaluation_dataset.jsonl": "b4993314b726cdb503b631a892b152f86f068073568e7f7f0fc939df5e2b2e83",
-    "data/evaluation/eval_dev.jsonl": "a3c6210743e462a6388935037d5096ca8f45d7f99d2ed9a3519898ee78f83ad1",
-    "data/evaluation/eval_test.jsonl": "fc62a1f3c970918e37efbdd3dcf734011c0c56fd7115e46c23fc43a9df9ebc6a"
+    "data/evaluation/evaluation_dataset.jsonl": "b3a5551cf362b3769e0300da522df30cc9898f0725d8d8ef9a6a96ef59e93fce",
+    "data/evaluation/eval_dev.jsonl": "f91eba186cafd13f906accac8fae2e9ad9e11f660c68453eeacd26212f067e81",
+    "data/evaluation/eval_test.jsonl": "3d9e0999e077f66fca750a57fb5a0b722fe24787eb5cda841759450e4135027f"
   },
   "split_counts": {
     "dev_questions": 45,
@@ -62,16 +73,18 @@
   "execution_policy": {
     "seed": 42,
     "bootstrap_samples": 500,
+    "cluster_bootstrap_by_family": true,
     "skip_repeated_dev_calibration": true,
     "skip_repeated_dev_ablations": true,
     "systems": ["A", "B", "C", "D"],
     "require_human_approved_annotations": true,
+    "allow_pending_annotations": false,
     "auto_export_private_zip": true
   },
   "code_provenance": {
     "repository_url": "https://github.com/krishyadav25/Major_project.git",
     "branch": "main",
-    "pre_readiness_commit": "9fb215f",
-    "final_commit_note": "Pin exact pushed HEAD commit SHA in notebooks/kaggle_final_evaluation.ipynb before formal execution; runtime logs git rev-parse HEAD into experiment_summary.json."
+    "pre_finalization_commit": "3a59807",
+    "final_commit_note": "Set PINNED_GIT_COMMIT in notebooks/kaggle_final_evaluation.ipynb to the final pushed commit SHA before execution; runtime logs exact HEAD into experiment_summary.json."
   }
 }

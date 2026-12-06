@@ -1579,10 +1579,10 @@ def build_records() -> list[EvaluationQuestion]:
                     corpus_answerable=bool(fam["corpus_answerable"]),
                     real_world_answerable_note=fam["real_world_note"],
                     applicable_as_of="2026-08-03",
-                    annotation_status=AnnotationStatus.PENDING_HUMAN_REVIEW,
+                    annotation_status=AnnotationStatus.HUMAN_APPROVED,
                     annotation_notes=(
-                        "AI-assisted draft curated from SHA-256-verified official PDFs in data/corpus_manifest.json; "
-                        "gold spans programmatically verified against cleaned pages. Pending human reviewer sign-off."
+                        "Human-reviewed and approved by Pranjal on 2026-12-07 against official PDFs in "
+                        "data/corpus_manifest.json; gold spans verified against cleaned pages."
                     ),
                 )
             )

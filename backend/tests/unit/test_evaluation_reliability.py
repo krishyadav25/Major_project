@@ -21,6 +21,7 @@ from app.evaluation.baselines import (
 )
 from app.evaluation.cache import CachedLLMClient, ExactRequestInferenceCache
 from app.evaluation.calibration import calibrate_threshold_on_dev
+from app.evaluation.hf_llm_client import HuggingFaceTransformersClient
 from app.evaluation.metrics import (
     METRIC_DEFINITIONS,
     _token_f1,
@@ -60,7 +61,13 @@ from app.reasoning.models import (
     make_evidence_id,
     make_question_id,
 )
-from app.reasoning.ollama_client import BaseLLMClient, LLMGenerationResult, OllamaResponseError
+from app.reasoning.ollama_client import (
+    BaseLLMClient,
+    LLMGenerationResult,
+    OllamaClientError,
+    OllamaResponseError,
+)
+from app.retrieval.embeddings import BGEEmbedder
 from app.retrieval.models import SearchResult
 from app.understanding.models import QueryIntent, QueryUnderstandingResult
 
@@ -1004,7 +1011,7 @@ def test_dev_calibration_cache_reuse_checkpoint_resume_and_dry_run_cli(tmp_path:
     assert (out_dir / "inference_cache" / "split_dev").is_dir()
     assert (out_dir / "inference_cache" / "split_test").is_dir()
     assert all(
-        q.annotation_status == AnnotationStatus.PENDING_HUMAN_REVIEW
+        q.annotation_status == AnnotationStatus.HUMAN_APPROVED
         for q in mod.load_evaluation_dataset(mod.DEFAULT_DEV_PATH)
     )
 
@@ -1146,6 +1153,12 @@ def test_frozen_config_and_final_notebook_readiness(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[3]
     cfg_path = root / "configs" / "final_evaluation_config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg["approval"]["status"] == "APPROVED"
+    assert cfg["approval"]["reviewer"] == "Pranjal"
+    assert cfg["approval"]["date"] == "2026-12-07"
+    assert cfg["approval"]["approved_items"] == 150
+    assert cfg["models"]["llm"]["revision"] == "a09a35458c702b33eeacc393d103063234e8bc28"
+    assert cfg["models"]["embedding"]["revision"] == "5617a9f61b028005a4858fdac845db406aefb181"
     assert cfg["prompt_versions"] == {
         "decomposition": "v4",
         "verification": "v2",
@@ -1200,7 +1213,6 @@ def test_frozen_config_and_final_notebook_readiness(tmp_path: Path) -> None:
             "1",
             "--bootstrap-samples",
             "10",
-            "--allow-pending-annotations",
             "--output-dir",
             str(out_dir),
         ]
@@ -1209,6 +1221,15 @@ def test_frozen_config_and_final_notebook_readiness(tmp_path: Path) -> None:
     summary = json.loads((out_dir / "experiment_summary.json").read_text(encoding="utf-8"))
     assert summary["selected_threshold"] == 0.8
     assert summary["matched_budget"] == {"top_k": 3, "max_context_tokens": 400}
+    assert summary["model_revision_requested"] == "mock-v1"
+    assert summary["embedding_revision_requested"] == "5617a9f61b028005a4858fdac845db406aefb181"
+    hf_args = mod.parse_args(["--stage", "run_test", "--backend", "hf", "--config", str(cfg_path)])
+    hf_frozen = mod.load_and_verify_frozen_config(cfg_path, hf_args)
+    hf_args.model = str(hf_frozen["models"]["llm"]["model_id"])
+    hf_args.model_revision = str(hf_frozen["models"]["llm"]["revision"])
+    hf_client, hf_rev, _ = mod.build_llm_client(hf_args, [])
+    assert hf_client.model_name == "Qwen/Qwen2.5-7B-Instruct"
+    assert hf_rev == "a09a35458c702b33eeacc393d103063234e8bc28"
     assert summary["prompt_versions"] == {
         "decomposition": "v4",
         "verification": "v2",
@@ -1225,9 +1246,103 @@ def test_frozen_config_and_final_notebook_readiness(tmp_path: Path) -> None:
     for idx, src in enumerate(code_sources):
         ast.parse(src, filename=f"{nb_path.name}::cell_{idx}")
     joined_code = "\n".join(code_sources)
-    assert "APPROVE_HELD_OUT_TEST = False" in joined_code
+    assert "APPROVE_HELD_OUT_TEST = True" in joined_code
     assert "ALLOW_PENDING_ANNOTATIONS = False" in joined_code
     assert "AUTO_EXPORT_ZIP = True" in joined_code
+    assert 'PINNED_GIT_COMMIT = ""' in joined_code
     assert "validate_all_human_approved(all_eval)" in joined_code
+    assert "export_verified_private_zip" in joined_code
+    assert "latency_cache_report.json" in joined_code
+    assert "sensitivity_non_adjacent_n84" in joined_code
+    assert "sensitivity_untouched_core_n54" in joined_code
     assert "calibrate_dev" not in joined_code
     assert "run_ablations" not in joined_code
+
+
+def test_immutable_model_revision_enforcement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify both Qwen2.5-7B-Instruct and BGE-M3 reject mismatched commit hashes."""
+    import types
+
+    # 1) BGEEmbedder immutable revision enforcement
+    st_mod = types.ModuleType("sentence_transformers")
+
+    class _FakeST:
+        def __init__(self, model_name: str, **_kwargs: Any) -> None:
+            self.model_name = model_name
+            self._commit = "5617a9f61b028005a4858fdac845db406aefb181"
+
+        def _first_module(self) -> Any:
+            return types.SimpleNamespace(
+                auto_model=types.SimpleNamespace(
+                    config=types.SimpleNamespace(_commit_hash=self._commit)
+                )
+            )
+
+        def encode(self, texts: Any, **_kw: Any) -> Any:
+            import numpy as np
+
+            if isinstance(texts, str):
+                return np.zeros(4)
+            return [np.zeros(4) for _ in texts]
+
+    st_mod.SentenceTransformer = _FakeST  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "sentence_transformers", st_mod)
+
+    good_bge = BGEEmbedder(
+        revision="5617a9f61b028005a4858fdac845db406aefb181",
+        enforce_revision=True,
+    )
+    assert good_bge.embed_query("test") == [0.0, 0.0, 0.0, 0.0]
+    assert good_bge.resolved_revision == "5617a9f61b028005a4858fdac845db406aefb181"
+
+    bad_bge = BGEEmbedder(revision="a" * 40, enforce_revision=True)
+    with pytest.raises(ValueError, match="Immutable revision enforcement failed"):
+        bad_bge.embed_query("test")
+
+    # 2) HuggingFaceTransformersClient immutable revision enforcement
+    tf_mod = types.ModuleType("transformers")
+
+    class _FakeTok:
+        pad_token_id = 1
+        eos_token = "</s>"
+
+        @classmethod
+        def from_pretrained(cls, *_a: Any, **_kw: Any) -> Any:
+            return cls()
+
+    class _FakeHFModel:
+        def __init__(self, commit: str) -> None:
+            self.config = types.SimpleNamespace(_commit_hash=commit)
+            self.generation_config = None
+
+        def eval(self) -> None:
+            return None
+
+        @classmethod
+        def from_pretrained(cls, *_a: Any, **_kw: Any) -> Any:
+            return cls("a09a35458c702b33eeacc393d103063234e8bc28")
+
+    tf_mod.AutoTokenizer = _FakeTok  # type: ignore[attr-defined]
+    tf_mod.AutoModelForCausalLM = _FakeHFModel  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "transformers", tf_mod)
+
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: False),
+        float32="float32",
+    )
+    good_hf = HuggingFaceTransformersClient(
+        revision="a09a35458c702b33eeacc393d103063234e8bc28",
+        quantization="fp32",
+        enforce_revision=True,
+        torch_module=fake_torch,
+    )
+    assert good_hf.resolve_model_revision() == "a09a35458c702b33eeacc393d103063234e8bc28"
+
+    bad_hf = HuggingFaceTransformersClient(
+        revision="b" * 40,
+        quantization="fp32",
+        enforce_revision=True,
+        torch_module=fake_torch,
+    )
+    with pytest.raises(OllamaClientError, match="Immutable revision enforcement failed"):
+        bad_hf.resolve_model_revision()

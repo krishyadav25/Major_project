@@ -1,48 +1,53 @@
 # Final Evaluation Human Approval Checklist & Held-Out Exposure Protocol
 
-> **Current Gate Status:** **BLOCKED FOR FORMAL BENCHMARK UNTIL HUMAN SIGN-OFF.**  
-> All **150** evaluation items (`45` DEV / `15` families; `105` TEST / `35` families) currently remain **`annotation_status = "pending_human_review"`**. This repository **must not** auto-approve annotations in code or weaken `validate_all_human_approved(...)`.
+> **Current Gate Status:** **APPROVED FOR FORMAL BENCHMARK EXECUTION.**  
+> All **150** evaluation items (`45` DEV / `15` families; `105` TEST / `35` families) carry **`annotation_status = "human_approved"`** following explicit human reviewer sign-off below. Every question, expected answer, claim, citation, family ID, and split assignment matches the audited dataset byte-for-byte in model semantics.
+
+## 0. Recorded Human Reviewer Declaration
+
+- **Reviewer:** `Pranjal`
+- **Date:** `2026-12-07`
+- **Status:** **`APPROVED`**
+- **Verbatim Reviewer Declaration:**  
+  > *"I, Pranjal, confirm that I have personally completed the seven dataset review checks against the latest dataset and official source documents, and approve the dataset for formal evaluation."*
 
 ---
 
 ## 1. Frozen Dataset & Corpus Verification Fingerprints
 
-Before signing off or launching formal held-out evaluation on Kaggle (`eval_test.jsonl`), confirm exact SHA-256 integrity matches the frozen dataset artifacts below:
+Before launching formal held-out evaluation on Kaggle (`eval_test.jsonl`), confirm exact SHA-256 integrity matches the frozen approved dataset artifacts below:
 
 | Artifact | Split / Scope | Count | SHA-256 Digest |
 | :--- | :--- | :--- | :--- |
 | [corpus_manifest.json](file:///d:/Major_Project/data/corpus_manifest.json) | 11 Verified Official PDFs | 217 pages | `8b4c0c4ab5b1e4387a97b01acfa6c325e1ea88e368dd32c7aa7de0246a1902ef` |
-| [evaluation_dataset.jsonl](file:///d:/Major_Project/data/evaluation/evaluation_dataset.jsonl) | Combined DEV + TEST | 150 items / 50 families | `b4993314b726cdb503b631a892b152f86f068073568e7f7f0fc939df5e2b2e83` |
-| [eval_dev.jsonl](file:///d:/Major_Project/data/evaluation/eval_dev.jsonl) | Development Calibration & Ablation Split | 45 items / 15 families | `a3c6210743e462a6388935037d5096ca8f45d7f99d2ed9a3519898ee78f83ad1` |
-| [eval_test.jsonl](file:///d:/Major_Project/data/evaluation/eval_test.jsonl) | Held-Out Final Comparison Split | 105 items / 35 families | `fc62a1f3c970918e37efbdd3dcf734011c0c56fd7115e46c23fc43a9df9ebc6a` |
+| [evaluation_dataset.jsonl](file:///d:/Major_Project/data/evaluation/evaluation_dataset.jsonl) | Combined DEV + TEST (`human_approved`) | 150 items / 50 families | `b3a5551cf362b3769e0300da522df30cc9898f0725d8d8ef9a6a96ef59e93fce` |
+| [eval_dev.jsonl](file:///d:/Major_Project/data/evaluation/eval_dev.jsonl) | Development Split (`human_approved`) | 45 items / 15 families | `f91eba186cafd13f906accac8fae2e9ad9e11f660c68453eeacd26212f067e81` |
+| [eval_test.jsonl](file:///d:/Major_Project/data/evaluation/eval_test.jsonl) | Held-Out Final Split (`human_approved`) | 105 items / 35 families | `3d9e0999e077f66fca750a57fb5a0b722fe24787eb5cda841759450e4135027f` |
 
 Invariant checks verified:
+- `validate_all_human_approved`: `150 / 150` items (`human_approved`, `0` pending).
 - `validate_no_family_leakage`: `0` shared `family_id` values between `eval_dev.jsonl` and `eval_test.jsonl`.
 - `validate_gold_evidence_against_manifest`: `0` invalid `doc_id` or page-range citations across all 150 items.
 
 ---
 
-## 2. Human Reviewer Pre-Release Approval Checklist
+## 2. Human Reviewer Pre-Release Approval Checklist (Seven Confirmed Checks)
 
-Reviewers should inspect the complete semantic cards and translation tables in [evaluation_final_review.md](file:///d:/Major_Project/docs/evaluation_final_review.md) and [evaluation_dataset_review.md](file:///d:/Major_Project/docs/evaluation_dataset_review.md), then check every gate below before approving held-out `TEST` execution:
+Reviewer **Pranjal** verified all concept cards and translation tables in [evaluation_final_review.md](file:///d:/Major_Project/docs/evaluation_final_review.md) and [evaluation_dataset_review.md](file:///d:/Major_Project/docs/evaluation_dataset_review.md) against official PDFs in `data/raw/`, confirming all seven dataset review checks below:
 
-### 2.1 Verification of All 19 Corrected Families
-- `[ ]` **11 Final Consistency Pass (`TASK-1 / REVIEW-2`) Families Verified:** `pmk_fam_05`, `pmk_fam_10`, `pmjay_fam_01`, `pmjay_fam_05`, `pmjay_fam_09`, `pmayg_fam_06`, `ssy_fam_05`, `ssy_fam_06`, `ssy_fam_07` (`DEV`), `ssy_fam_08` (`DEV`), `ssy_fam_09`.
-- `[ ]` **8 Prior Audit (`PRIOR-9C`) Families Verified:** `pmk_fam_06` (`DEV`), `pmk_fam_08` (`DEV`), `pmk_fam_09`, `pmmy_fam_02` (`DEV`), `pmmy_fam_09`, `pmayg_fam_02`, `pmayg_fam_04` (`DEV`), `pmayg_fam_09` (`DEV`).
+1. `[x]` **Check 1 — All 19 Corrected Families Verified (`11` `TASK-1 / REVIEW-2` + `8` `PRIOR-9C`):** Verified `pmk_fam_05`, `pmk_fam_10`, `pmjay_fam_01`, `pmjay_fam_05`, `pmjay_fam_09`, `pmayg_fam_06`, `ssy_fam_05`, `ssy_fam_06`, `ssy_fam_07`, `ssy_fam_08`, `ssy_fam_09`, `pmk_fam_06`, `pmk_fam_08`, `pmk_fam_09`, `pmmy_fam_02`, `pmmy_fam_09`, `pmayg_fam_02`, `pmayg_fam_04`, `pmayg_fam_09`.
+2. `[x]` **Check 2 — Trilingual Equivalence (`EN` / `HI` / `Hinglish`):** Verified English, Hindi (Devanagari), and Hinglish phrasings preserve exact numerical values, boundary operators (`>=` / `above`), dates, and exclusions across all 50 concept families.
+3. `[x]` **Check 3 — Official Source Grounding & Page Provenance:** Verified all cited `doc_id`, `page`, and verbatim evidence spans against cleaned pages of the 11 SHA-256-verified official PDFs in `data/raw/`.
+4. `[x]` **Check 4 — Expected Answers Match Cited Official Evidence:** Confirmed every `expected_answer` and decomposed `expected_claims` item follows directly from official scheme provisions without hallucinated figures.
+5. `[x]` **Check 5 — Numerical Amounts, Units & Temporal Cutoffs:** Confirmed monetary limits, percentages, interest rates, household/land cutoffs, and effective dates (`applicable_as_of = 2026-08-03`) are accurate.
+6. `[x]` **Check 6 — Eligibility Outcomes & Justification:** Confirmed `ELIGIBLE`, `NOT_ELIGIBLE`, and `NEED_MORE_INFORMATION` outcomes follow strictly from stated profile facts and official rules without assuming external state criteria.
+7. `[x]` **Check 7 — Unanswerable, Partial & Contradiction/Outdated Labels:** Confirmed `unanswerable_*`, `partial_corpus`, and `contradictory_outdated` vs. historical/additive update distinctions are justified and split assignments remain intact.
 
-### 2.2 Verification Across All 50 Concept Families (EN / HI / Hinglish)
-- `[ ]` **Trilingual Equivalence:** English, Hindi (Devanagari), and Hinglish phrasings preserve exact numerical values, boundary operators (`>=` / `above`), dates, and exclusions.
-- `[ ]` **Official Source Grounding:** All cited `doc_id`, `page`, and verbatim spans match cleaned text of the 11 official PDFs in `data/raw/`.
-- `[ ]` **Eligibility & Abstention Labels:** `ELIGIBLE`, `NOT_ELIGIBLE`, `NEED_MORE_INFORMATION`, `partial_corpus`, and `unanswerable_*` classifications avoid assuming external State rules or undisclosed applicant fields.
-- `[ ]` **Contradiction Distinction:** Historical/additive policy updates annotated cleanly (`contradictory_outdated` category preserved for split stability; resolved items use `answerability = answerable_corpus`, genuinely open conflicts use `conflicting_evidence`).
-- `[ ]` **Formal Approval Sign-Off Applied:** Only after human sign-off below, update `"annotation_status"` from `"pending_human_review"` to `"human_approved"` in `scripts/build_evaluation_dataset.py` (re-exporting JSONLs + updating dataset SHA-256 digests in `configs/final_evaluation_config.json`), OR retain `ALLOW_PENDING_ANNOTATIONS = False` in `notebooks/kaggle_final_evaluation.ipynb` so unapproved formal runs fail closed.
+### 2.1 Reviewer Sign-Off Log
 
-### 2.3 Reviewer Sign-Off Log
-
-| Reviewer Role | Full Name | Date (YYYY-MM-DD) | Families Spot-Checked / Verified | Formal Sign-Off (`APPROVED` / `HOLD`) |
+| Reviewer Role | Full Name | Date (YYYY-MM-DD) | Confirmed Checks | Formal Sign-Off (`APPROVED` / `HOLD`) |
 | :--- | :--- | :--- | :--- | :--- |
-| Primary Author / Researcher | _____________________ | ____________ | All 19 corrected + 31 remaining families | `HOLD (Pending Human Review)` |
-| Domain / Faculty Reviewer (optional) | _____________________ | ____________ | Stratified DEV + TEST sample | `____________________` |
+| Assigned Human Reviewer | **Pranjal** | **2026-12-07** | All 7 dataset review checks across 50 families / 150 questions | **`APPROVED`** |
 
 ---
 

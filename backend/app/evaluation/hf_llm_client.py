@@ -48,6 +48,7 @@ HF_MODEL_LICENSE_INFO: dict[str, str] = {
 
 VALID_QUANTIZATION_MODES = frozenset({"auto", "4bit", "8bit", "fp16", "bf16", "fp32"})
 _CODE_FENCE_SEARCH_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,7 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         model_name: str = DEFAULT_HF_MODEL_ID,
         *,
         revision: str = "main",
+        enforce_revision: bool = True,
         quantization: str = "auto",
         device_map: str = "auto",
         temperature: float = 0.0,
@@ -209,6 +211,7 @@ class HuggingFaceTransformersClient(BaseLLMClient):
 
         self._model_name = model_name.strip()
         self.revision = revision.strip() or "main"
+        self.enforce_revision = enforce_revision
         self.requested_quantization = q_norm
         self.effective_quantization = q_norm
         self.device_map = device_map
@@ -320,6 +323,13 @@ class HuggingFaceTransformersClient(BaseLLMClient):
             commit_hash = getattr(cfg, "_commit_hash", None)
             if isinstance(commit_hash, str) and commit_hash.strip():
                 self.resolved_revision = commit_hash.strip()
+            if self.enforce_revision and _COMMIT_SHA_RE.fullmatch(self.revision):
+                resolved = commit_hash.strip() if isinstance(commit_hash, str) else None
+                if not resolved or resolved.lower() != self.revision.lower():
+                    raise OllamaClientError(
+                        f"Immutable revision enforcement failed for {self._model_name!r}: "
+                        f"expected {self.revision}, resolved {resolved!r}."
+                    )
         except OllamaClientError:
             raise
         except Exception as exc:

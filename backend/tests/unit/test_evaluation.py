@@ -168,7 +168,7 @@ def test_load_verified_dataset_counts_and_leakage_free() -> None:
 
     summary = dataset_summary(all_recs)
     assert summary["by_language"] == {"en": 50, "hi": 50, "hinglish": 50}
-    assert summary["by_annotation_status"] == {AnnotationStatus.PENDING_HUMAN_REVIEW.value: 150}
+    assert summary["by_annotation_status"] == {AnnotationStatus.HUMAN_APPROVED.value: 150}
     assert all(count == 30 for count in summary["by_scheme"].values())
 
     manifest = load_corpus_manifest(ROOT_DIR / "data" / "corpus_manifest.json")

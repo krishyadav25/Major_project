@@ -16,6 +16,7 @@ from app.evaluation import (
     VanillaDenseRAGRunner,
     load_evaluation_dataset,
 )
+from app.evaluation.models import AnnotationStatus
 from app.ingestion.manifest import DEFAULT_MANIFEST_PATH, load_corpus_manifest
 
 from scripts.generate_evaluation_charts import generate_all_artifacts
@@ -261,11 +262,14 @@ def test_no_test_label_leakage_checkpoint_mismatch_and_pending_guard(tmp_path: P
     sys_d = AdaptedReasoningRAGRunner(
         hybrid_retriever=retriever, llm_client=base_llm, manifest=manifest
     )
+    pending_q = q_sample.model_copy(
+        update={"annotation_status": AnnotationStatus.PENDING_HUMAN_REVIEW}
+    )
     with pytest.raises(ValueError, match="Human annotation approval required"):
         executor.run_experiment(
             run_id="blocked_run",
             runner=sys_d,
-            questions=[q_sample],
+            questions=[pending_q],
             split=EvaluationSplit.DEV,
         )
 
@@ -293,7 +297,21 @@ def test_no_test_label_leakage_checkpoint_mismatch_and_pending_guard(tmp_path: P
             resume=True,
         )
 
-    # 3) CLI refuses real backend run without --allow-pending-annotations
+    # 3) CLI refuses real backend run without --allow-pending-annotations when pending items exist
+    pending_dev_file = tmp_path / "pending_dev.jsonl"
+    pending_test_file = tmp_path / "pending_test.jsonl"
+    pending_dev_file.write_text(pending_q.model_dump_json() + "\n", encoding="utf-8")
+    pending_test_file.write_text(
+        pending_q.model_copy(
+            update={
+                "question_id": "pending_test_q",
+                "family_id": "pending_test_fam",
+                "split": EvaluationSplit.TEST,
+            }
+        ).model_dump_json()
+        + "\n",
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match="Human annotation approval required"):
         run_eval_main(
             [
@@ -301,6 +319,10 @@ def test_no_test_label_leakage_checkpoint_mismatch_and_pending_guard(tmp_path: P
                 "calibrate_dev",
                 "--backend",
                 "ollama",
+                "--dev-path",
+                str(pending_dev_file),
+                "--test-path",
+                str(pending_test_file),
                 "--output-dir",
                 str(tmp_path / "blocked_cli"),
             ]

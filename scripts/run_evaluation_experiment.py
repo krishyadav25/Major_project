@@ -336,7 +336,12 @@ def build_mock_inmemory_retriever(
 
 def load_real_retriever(args: argparse.Namespace) -> HybridRetriever:
     """Load persistent ChromaDB + BGE-M3 dense retriever and BM25 sparse retriever."""
-    embedder = BGEEmbedder(model_name=settings.embedding_model, device=args.embedding_device)
+    embedder = BGEEmbedder(
+        model_name=settings.embedding_model,
+        device=args.embedding_device,
+        revision=getattr(args, "embedding_revision", None),
+        enforce_revision=True,
+    )
     dense = ChromaDenseRetriever(
         embedder=embedder,
         persist_directory=args.chroma_dir,
@@ -659,6 +664,7 @@ def run_systems_comparison(
                         metric_name="faithfulness",
                         n_bootstrap=n_bootstrap,
                         seed=executor.seed,
+                        cluster_by_family=True,
                     ),
                     "abstention_f1": paired_bootstrap_ci(
                         questions,
@@ -668,6 +674,7 @@ def run_systems_comparison(
                         metric_name="abstention_f1",
                         n_bootstrap=n_bootstrap,
                         seed=executor.seed,
+                        cluster_by_family=True,
                     ),
                 }
         (executor.output_dir / "paired_bootstrap_cis.json").write_text(
@@ -815,6 +822,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional HuggingFace revision/commit SHA to pin when backend=hf.",
     )
+    parser.add_argument(
+        "--embedding-revision",
+        default=None,
+        help="Optional HuggingFace revision/commit SHA to pin for BGE-M3.",
+    )
     parser.add_argument("--no-resume", action="store_true", help="Restart checkpoints cleanly")
     parser.add_argument(
         "--no-cache",
@@ -869,10 +881,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.config is not None:
         frozen_cfg = load_and_verify_frozen_config(args.config, args)
         llm_cfg = frozen_cfg.get("models", {}).get("llm", {})
+        emb_cfg = frozen_cfg.get("models", {}).get("embedding", {})
         if args.model is None and llm_cfg.get("model_id") and args.backend == "hf":
             args.model = str(llm_cfg["model_id"])
         if args.model_revision is None and llm_cfg.get("revision"):
             args.model_revision = str(llm_cfg["revision"])
+        if args.embedding_revision is None and emb_cfg.get("revision"):
+            args.embedding_revision = str(emb_cfg["revision"])
 
     if args.model is None:
         if args.backend == "hf":
@@ -1049,6 +1064,13 @@ def main(argv: list[str] | None = None) -> int:
         "model_name": llm_client.model_name,
         "model_revision_requested": model_rev,
         "model_revision_resolved": getattr(llm_client, "resolved_revision", model_rev),
+        "embedding_model_id": settings.embedding_model,
+        "embedding_revision_requested": getattr(args, "embedding_revision", None),
+        "embedding_revision_resolved": getattr(
+            getattr(retriever.dense_retriever, "embedder", None),
+            "resolved_revision",
+            getattr(args, "embedding_revision", None),
+        ),
         "git_commit": _detect_git_commit(),
         "prompt_versions": dict(PROMPT_VERSIONS),
         "frozen_config_path": str(args.config) if args.config else None,
