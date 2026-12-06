@@ -2147,3 +2147,67 @@ def test_pmay_explicit_rural_urban_and_ambiguous_generic_behavior():
         == UNRESOLVED_PMAY_SCHEME
     )
     assert set(res_ambig.chunk_store.keys()) == {"pmayg::chunk::0001", "pmayu::chunk::0001"}
+
+
+def test_pipeline_explicit_prompt_version_wiring():
+    """Verify ReasoningPipeline passes v3 decomposition prompt explicitly without falling back to v1."""
+    chunk = _search_result(
+        "v3::chunk::0001",
+        "v3_doc",
+        "v3_rules.pdf",
+        1,
+        "Synthetic V3 Scheme sets a benefit amount of ₹2,500 per semester.",
+        scheme_name="Synthetic-V3",
+    )
+    retriever = FakeHybridRetriever(by_query={"synthetic v3 benefit": [chunk]})
+    captured_systems: list[str] = []
+
+    def _route(prompt: str, sys_prompt: str | None) -> str:
+        captured_systems.append(sys_prompt or "")
+        sys_txt = (sys_prompt or "").lower()
+        if "claim decomposition module" in sys_txt:
+            return json.dumps(
+                {
+                    "language": "en",
+                    "claims": [
+                        {
+                            "claim_type": "factual",
+                            "importance": "core",
+                            "text": "Synthetic V3 Scheme provides ₹2,500 per semester.",
+                            "original_text": "Synthetic V3 Scheme provides ₹2,500 per semester.",
+                            "search_query": "synthetic v3 benefit",
+                            "scheme_name": "Synthetic-V3",
+                            "source_phrase": "Synthetic V3 benefit",
+                        }
+                    ],
+                }
+            )
+        return json.dumps(
+            {
+                "label": "supports",
+                "confidence": 0.92,
+                "cited_span": "sets a benefit amount of ₹2,500 per semester",
+                "reasoning": "Direct match.",
+            }
+        )
+
+    llm = RoutingLLMClient(_route)
+    pipeline = ReasoningPipeline(
+        hybrid_retriever=retriever,
+        llm_client=llm,
+        prompt_version="v3",
+    )
+    res = pipeline.reason("What is Synthetic V3 benefit?")
+    assert res.decomposition.prompt_version == "v3"
+    assert any("Zero Fabrication & Period Neutrality" in s for s in captured_systems)
+    assert res.gate_decision.overall == OverallSufficiency.SUFFICIENT
+    assert res.all_citations == ["[Synthetic-V3] v3_rules.pdf (Page 1)"]
+
+    # Explicit decomposition_prompt_version override also propagates cleanly.
+    pipeline_explicit = ReasoningPipeline(
+        hybrid_retriever=retriever,
+        llm_client=llm,
+        decomposition_prompt_version="v3",
+    )
+    res2 = pipeline_explicit.reason("What is Synthetic V3 benefit?")
+    assert res2.decomposition.prompt_version == "v3"

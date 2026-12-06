@@ -112,6 +112,15 @@ class BaseLLMClient(ABC):
         ...
 
 
+def _validate_optional_positive_int(value: int | None, field_name: str) -> int | None:
+    """Validate optional positive integer generation bounds (rejecting booleans)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{field_name} must be a positive integer when set, got {value!r}.")
+    return value
+
+
 class OllamaClient(BaseLLMClient):
     """Synchronous Ollama ``/api/generate`` client built on ``httpx``."""
 
@@ -121,6 +130,8 @@ class OllamaClient(BaseLLMClient):
         base_url: str = DEFAULT_OLLAMA_BASE_URL,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         temperature: float = 0.0,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
         http_client: httpx.Client | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -131,6 +142,8 @@ class OllamaClient(BaseLLMClient):
             base_url: Root URL of the Ollama server.
             timeout_seconds: Per-request timeout in seconds (> 0).
             temperature: Sampling temperature in [0.0, 2.0] (default 0.0).
+            num_ctx: Optional context window limit forwarded in Ollama ``options``.
+            num_predict: Optional maximum generated token cap forwarded in ``options``.
             http_client: Optional pre-configured ``httpx.Client`` for injection/reuse.
             transport: Optional ``httpx.BaseTransport`` (e.g. ``httpx.MockTransport``)
                 used when constructing an internal client.
@@ -164,6 +177,8 @@ class OllamaClient(BaseLLMClient):
         self.base_url = base_url.strip().rstrip("/")
         self.timeout_seconds = float(timeout_seconds)
         self.temperature = float(temperature)
+        self.num_ctx = _validate_optional_positive_int(num_ctx, "num_ctx")
+        self.num_predict = _validate_optional_positive_int(num_predict, "num_predict")
         self._owns_client = http_client is None
         self._client = (
             http_client
@@ -197,21 +212,28 @@ class OllamaClient(BaseLLMClient):
         *,
         system_prompt: str | None = None,
         json_mode: bool = True,
+        json_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
     ) -> LLMGenerationResult:
         """Call Ollama ``POST /api/generate`` and parse the response envelope strictly.
 
         Args:
             prompt: User/task prompt content.
             system_prompt: Optional trusted system instruction string.
-            json_mode: When True, requests ``"format": "json"`` from Ollama.
+            json_mode: When True and ``json_schema`` is None, sends ``"format": "json"``.
+            json_schema: Optional JSON Schema object passed directly as Ollama's
+                ``format`` parameter for constrained structured generation.
             temperature: Optional per-call override (defaults to client temperature).
+            num_ctx: Optional per-call context window token limit.
+            num_predict: Optional per-call output token limit.
 
         Returns:
             ``LLMGenerationResult`` with generated text, model name, and latency.
 
         Raises:
-            ValueError: If prompt is blank or override temperature is invalid.
+            ValueError: If prompt, temperature, bounds, or ``json_schema`` are invalid.
             OllamaTimeoutError: If the HTTP request times out.
             OllamaConnectionError: If the Ollama server cannot be reached.
             OllamaResponseError: If HTTP status is non-2xx or envelope JSON is malformed.
@@ -230,17 +252,34 @@ class OllamaClient(BaseLLMClient):
                 f"temperature must be a finite float in [0.0, 2.0], got {temperature!r}."
             )
 
+        effective_num_ctx = (
+            self.num_ctx if num_ctx is None else _validate_optional_positive_int(num_ctx, "num_ctx")
+        )
+        effective_num_predict = (
+            self.num_predict
+            if num_predict is None
+            else _validate_optional_positive_int(num_predict, "num_predict")
+        )
+
+        options: dict[str, Any] = {"temperature": effective_temp}
+        if effective_num_ctx is not None:
+            options["num_ctx"] = effective_num_ctx
+        if effective_num_predict is not None:
+            options["num_predict"] = effective_num_predict
+
         payload: dict[str, Any] = {
             "model": self._model_name,
             "prompt": prompt,
             "stream": False,
-            "options": {
-                "temperature": effective_temp,
-            },
+            "options": options,
         }
         if system_prompt:
             payload["system"] = system_prompt
-        if json_mode:
+        if json_schema is not None:
+            if not isinstance(json_schema, dict) or not json_schema:
+                raise ValueError("json_schema must be a non-empty dictionary.")
+            payload["format"] = json_schema
+        elif json_mode:
             payload["format"] = "json"
 
         endpoint = f"{self.base_url}/api/generate" if not self._client.base_url else "/api/generate"

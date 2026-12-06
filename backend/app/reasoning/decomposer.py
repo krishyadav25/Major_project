@@ -5,6 +5,7 @@ typed atomic items (FACTUAL, VERIFICATION, MISSING_INFO) with stable IDs,
 preserved original language, and source-phrase traceability.
 """
 
+import inspect
 import re
 import time
 import unicodedata
@@ -175,6 +176,78 @@ class _RawDecompositionPayload(BaseModel):
         return normalized
 
 
+def get_decomposition_json_schema() -> dict[str, Any]:
+    """Build an Ollama-compatible JSON Schema derived from ``_RawDecompositionPayload``.
+
+    Flattens Pydantic ``$defs`` and enforces explicit required fields on both the
+    outer envelope and each claim item so Ollama's structured-output grammar emits
+    all fields reliably while preserving Pydantic validation on the Python side.
+    """
+    raw_schema = _RawDecompositionPayload.model_json_schema()
+    defs = raw_schema.get("$defs", {})
+    raw_claim_props = defs.get("_RawClaimPayload", {}).get("properties", {})
+
+    nullable_str = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    claim_properties: dict[str, Any] = {
+        "claim_type": {
+            "type": "string",
+            "enum": [ct.value for ct in ClaimType],
+        },
+        "importance": {
+            "type": "string",
+            "enum": [ci.value for ci in ClaimImportance],
+        },
+        "text": {"type": "string"},
+        "original_text": {"type": "string"},
+        "search_query": nullable_str,
+        "scheme_name": nullable_str,
+        "source_phrase": nullable_str,
+    }
+    # Verify schema keys stay synchronized with _RawClaimPayload.model_json_schema().
+    for key in claim_properties:
+        if key not in raw_claim_props:
+            raise AssertionError(f"Missing property '{key}' in _RawClaimPayload schema.")
+
+    return {
+        "type": "object",
+        "properties": {
+            "language": {
+                "type": "string",
+                "enum": sorted(_ALLOWED_LANGUAGES),
+            },
+            "claims": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                    "type": "object",
+                    "properties": claim_properties,
+                    "required": [
+                        "claim_type",
+                        "importance",
+                        "text",
+                        "original_text",
+                        "search_query",
+                        "scheme_name",
+                        "source_phrase",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["language", "claims"],
+        "additionalProperties": False,
+    }
+
+
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    """Return True if ``fn`` accepts keyword argument ``name``."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 class ClaimDecomposer:
     """Breaks user questions into atomic, traceable claims using Ollama."""
 
@@ -185,6 +258,10 @@ class ClaimDecomposer:
         ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         prompt_version: str = DEFAULT_PROMPT_VERSION,
+        *,
+        use_structured_output: bool = True,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
     ) -> None:
         """Initialize the claim decomposer.
 
@@ -194,9 +271,14 @@ class ClaimDecomposer:
             ollama_base_url: Ollama base URL when building a default client.
             timeout_seconds: HTTP timeout seconds when building a default client.
             prompt_version: Registered version string in ``prompts.DECOMPOSITION_PROMPTS``.
+            use_structured_output: When True and supported by ``llm_client``, pass
+                ``get_decomposition_json_schema()`` to Ollama's ``format`` parameter.
+            num_ctx: Optional context window limit when creating a default ``OllamaClient``.
+            num_predict: Optional output token limit when creating a default ``OllamaClient``.
         """
         get_decomposition_prompt(prompt_version)  # Validate eagerly.
         self.prompt_version = prompt_version
+        self.use_structured_output = use_structured_output
         self.client: BaseLLMClient = (
             llm_client
             if llm_client is not None
@@ -205,6 +287,8 @@ class ClaimDecomposer:
                 base_url=ollama_base_url,
                 timeout_seconds=timeout_seconds,
                 temperature=0.0,
+                num_ctx=num_ctx,
+                num_predict=num_predict,
             )
         )
 
@@ -313,15 +397,30 @@ class ClaimDecomposer:
         retry_count = 0
         model_used = self.client.model_name
 
+        schema_arg = (
+            get_decomposition_json_schema()
+            if (self.use_structured_output and _supports_kwarg(self.client.generate, "json_schema"))
+            else None
+        )
+
         for attempt in range(2):
             try:
                 if attempt == 0:
-                    llm_result = self.client.generate(
-                        user_prompt,
-                        system_prompt=system_prompt,
-                        json_mode=True,
-                        temperature=0.0,
-                    )
+                    if schema_arg is not None:
+                        llm_result = self.client.generate(  # type: ignore[call-arg]
+                            user_prompt,
+                            system_prompt=system_prompt,
+                            json_mode=True,
+                            json_schema=schema_arg,
+                            temperature=0.0,
+                        )
+                    else:
+                        llm_result = self.client.generate(
+                            user_prompt,
+                            system_prompt=system_prompt,
+                            json_mode=True,
+                            temperature=0.0,
+                        )
                 else:
                     retry_count = 1
                     retry_sys, retry_user = render_decomposition_retry_prompt(
@@ -330,12 +429,21 @@ class ClaimDecomposer:
                         scheme_hint=scheme_hint,
                         version=self.prompt_version,
                     )
-                    llm_result = self.client.generate(
-                        retry_user,
-                        system_prompt=retry_sys,
-                        json_mode=True,
-                        temperature=0.0,
-                    )
+                    if schema_arg is not None:
+                        llm_result = self.client.generate(  # type: ignore[call-arg]
+                            retry_user,
+                            system_prompt=retry_sys,
+                            json_mode=True,
+                            json_schema=schema_arg,
+                            temperature=0.0,
+                        )
+                    else:
+                        llm_result = self.client.generate(
+                            retry_user,
+                            system_prompt=retry_sys,
+                            json_mode=True,
+                            temperature=0.0,
+                        )
                 model_used = llm_result.model
             except (OllamaConnectionError, OllamaTimeoutError) as exc:
                 latency_ms = max(0.0, (time.perf_counter() - started) * 1000.0)

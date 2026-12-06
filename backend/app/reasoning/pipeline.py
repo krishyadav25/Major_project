@@ -43,7 +43,11 @@ from app.reasoning.ollama_client import (
     BaseLLMClient,
     OllamaClientError,
 )
-from app.reasoning.prompts import DEFAULT_PROMPT_VERSION
+from app.reasoning.prompts import (
+    DEFAULT_PROMPT_VERSION,
+    REFORMULATION_PROMPTS,
+    VERIFICATION_PROMPTS,
+)
 from app.reasoning.targeted import TargetedRetriever
 from app.reasoning.verifier import ClaimVerifier
 
@@ -117,12 +121,37 @@ class ReasoningPipeline:
         ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         prompt_version: str = DEFAULT_PROMPT_VERSION,
+        decomposition_prompt_version: str | None = None,
+        verification_prompt_version: str | None = None,
+        reformulation_prompt_version: str | None = None,
     ) -> None:
         """Initialize all pipeline components via direct injection or shared defaults.
 
         Supports both full explicit component injection and lightweight wiring via
         ``hybrid_retriever`` + optional ``llm_client``.
         """
+        decomp_version = (
+            decomposition_prompt_version
+            if decomposition_prompt_version is not None
+            else prompt_version
+        )
+        verif_version = (
+            verification_prompt_version
+            if verification_prompt_version is not None
+            else (
+                prompt_version if prompt_version in VERIFICATION_PROMPTS else DEFAULT_PROMPT_VERSION
+            )
+        )
+        reform_version = (
+            reformulation_prompt_version
+            if reformulation_prompt_version is not None
+            else (
+                prompt_version
+                if prompt_version in REFORMULATION_PROMPTS
+                else DEFAULT_PROMPT_VERSION
+            )
+        )
+
         effective_retriever = (
             hybrid_retriever
             if hybrid_retriever is not None
@@ -158,7 +187,7 @@ class ReasoningPipeline:
                 model_name=model_name,
                 ollama_base_url=ollama_base_url,
                 timeout_seconds=timeout_seconds,
-                prompt_version=prompt_version,
+                prompt_version=decomp_version,
             )
         )
         self.extractor = (
@@ -177,7 +206,7 @@ class ReasoningPipeline:
                 model_name=model_name,
                 ollama_base_url=ollama_base_url,
                 timeout_seconds=timeout_seconds,
-                prompt_version=prompt_version,
+                prompt_version=verif_version,
             )
         )
         self.targeted_retriever = (
@@ -191,7 +220,7 @@ class ReasoningPipeline:
                 model_name=model_name,
                 ollama_base_url=ollama_base_url,
                 timeout_seconds=timeout_seconds,
-                prompt_version=prompt_version,
+                prompt_version=reform_version,
                 top_k=top_k,
             )
         )

@@ -80,3 +80,4 @@ logs/
 # Benchmark Outputs
 # ========================
 scripts/benchmark_results.json
+scripts/*_results.json

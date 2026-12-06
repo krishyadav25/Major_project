@@ -7,7 +7,11 @@ ReasoningPipeline orchestrator.
 """
 
 from app.reasoning.conflicts import ConflictDetector
-from app.reasoning.decomposer import ClaimDecomposer, detect_question_language
+from app.reasoning.decomposer import (
+    ClaimDecomposer,
+    detect_question_language,
+    get_decomposition_json_schema,
+)
 from app.reasoning.extractor import (
     CANONICAL_SCHEME_ALIASES,
     UNRESOLVED_PMAY_SCHEME,
@@ -116,6 +120,7 @@ __all__ = [
     "VerificationResult",
     "canonicalize_scheme_name",
     "detect_question_language",
+    "get_decomposition_json_schema",
     "get_decomposition_prompt",
     "get_reformulation_prompt",
     "get_verification_prompt",

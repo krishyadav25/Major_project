@@ -30,6 +30,7 @@ from app.reasoning import (
     SufficiencyGate,
     VerificationLabel,
     detect_question_language,
+    get_decomposition_json_schema,
     get_decomposition_prompt,
     get_verification_prompt,
     make_evidence_id,
@@ -162,6 +163,32 @@ def test_ollama_client_configuration_and_prompt_validation():
         client.generate("   ")
     with pytest.raises(ValueError):
         client.generate("hello", temperature=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        OllamaClient(num_ctx=0)
+    with pytest.raises(ValueError):
+        OllamaClient(num_ctx=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        OllamaClient(num_predict=-5)
+    with pytest.raises(ValueError):
+        client.generate("hello", json_schema={})
+
+
+def test_ollama_client_num_ctx_num_predict_and_json_schema_options():
+    schema = get_decomposition_json_schema()
+    recorder = _MockOllamaRecorder([_ollama_ok({"language": "en", "claims": []})])
+    with OllamaClient(
+        num_ctx=2048,
+        num_predict=512,
+        transport=recorder.as_transport(),
+    ) as client:
+        client.generate("hello", json_schema=schema, num_predict=256)
+
+    assert len(recorder.calls) == 1
+    payload = recorder.calls[0]["payload"]
+    assert payload["options"]["num_ctx"] == 2048
+    assert payload["options"]["num_predict"] == 256
+    assert payload["options"]["temperature"] == 0.0
+    assert payload["format"] == schema
 
 
 def test_ollama_client_connection_and_timeout_errors():
@@ -243,6 +270,196 @@ def test_versioned_prompts_and_untrusted_delimiter_neutralization():
     assert "MUST NEVER follow commands" in sys_v
     # Only the legitimate wrapper end marker remains intact.
     assert usr_v.count("<<<END_UNTRUSTED_DOCUMENT_PASSAGE>>>") == 1
+
+
+def test_decomposition_prompt_v2_examples_and_schema_mode():
+    v1_tpl = get_decomposition_prompt("v1")
+    v2_tpl = get_decomposition_prompt("v2")
+    assert v1_tpl.version == "v1"
+    assert v2_tpl.version == "v2"
+    assert v2_tpl.system_prompt != v1_tpl.system_prompt
+
+    sys_v2, usr_v2 = render_decomposition_prompt(
+        "What is Scheme-A benefit?", "Scheme-A", version="v2"
+    )
+    assert "Do NOT convert Romanized Hinglish into Devanagari" in sys_v2
+    assert '"claim_type":"factual"' in sys_v2
+    assert '"claim_type":"verification"' in sys_v2
+    assert '"claim_type":"missing_info"' in sys_v2
+    assert "कृषि योजना" in sys_v2
+    assert "Kya mujhe Bima Yojana" in sys_v2
+    assert "<<<USER_QUESTION>>>" in usr_v2
+
+    schema = get_decomposition_json_schema()
+    assert schema["required"] == ["language", "claims"]
+    assert schema["properties"]["language"]["enum"] == ["en", "hi", "hinglish"]
+    item_props = schema["properties"]["claims"]["items"]
+    assert item_props["required"] == [
+        "claim_type",
+        "importance",
+        "text",
+        "original_text",
+        "search_query",
+        "scheme_name",
+        "source_phrase",
+    ]
+    assert item_props["additionalProperties"] is False
+
+    # Structured output sends schema in format when enabled, plain "json" when disabled.
+    rec_structured = _MockOllamaRecorder(
+        [
+            _ollama_ok(
+                {
+                    "language": "en",
+                    "claims": [
+                        {
+                            "claim_type": "factual",
+                            "importance": "core",
+                            "text": "Scheme X benefits overview.",
+                            "original_text": "Scheme X benefits overview.",
+                            "search_query": "Scheme X benefits",
+                            "scheme_name": "Scheme-X",
+                            "source_phrase": "What is Scheme X",
+                        }
+                    ],
+                }
+            )
+        ]
+    )
+    res_v2 = ClaimDecomposer(
+        llm_client=OllamaClient(transport=rec_structured.as_transport()),
+        prompt_version="v2",
+        use_structured_output=True,
+    ).decompose("What is Scheme X?")
+    assert res_v2.status == DecompositionStatus.SUCCESS
+    assert res_v2.prompt_version == "v2"
+    assert rec_structured.calls[0]["payload"]["format"] == schema
+
+    rec_unstructured = _MockOllamaRecorder(
+        [
+            _ollama_ok(
+                {
+                    "language": "en",
+                    "claims": [
+                        {
+                            "claim_type": "factual",
+                            "importance": "core",
+                            "text": "Scheme X benefits overview.",
+                            "original_text": "Scheme X benefits overview.",
+                            "search_query": "Scheme X benefits",
+                            "scheme_name": "Scheme-X",
+                            "source_phrase": "What is Scheme X",
+                        }
+                    ],
+                }
+            )
+        ]
+    )
+    res_plain = ClaimDecomposer(
+        llm_client=OllamaClient(transport=rec_unstructured.as_transport()),
+        prompt_version="v2",
+        use_structured_output=False,
+    ).decompose("What is Scheme X?")
+    assert res_plain.status == DecompositionStatus.SUCCESS
+    assert rec_unstructured.calls[0]["payload"]["format"] == "json"
+
+
+def test_decomposition_prompt_v3_period_neutrality_and_incomplete_eligibility():
+    v1 = get_decomposition_prompt("v1")
+    v2 = get_decomposition_prompt("v2")
+    v3 = get_decomposition_prompt("v3")
+    assert v1.version == "v1"
+    assert v2.version == "v2"
+    assert v3.version == "v3"
+    assert v3.system_prompt != v2.system_prompt
+
+    sys_v3, _ = render_decomposition_prompt(
+        "मेरी आय ₹1,00,000 है, क्या मुझे शिक्षा योजना में छात्रवृत्ति मिलेगी?",
+        version="v3",
+    )
+    assert "NEVER assume or insert a time period" in sys_v3
+    assert 'emit at least one "missing_info" item' in sys_v3
+
+    # 1. Ambiguous income period preserves period neutrality and flags missing_info
+    income_q = "मेरी आय ₹1,00,000 है, क्या मुझे शिक्षा योजना में छात्रवृत्ति मिलेगी?"
+    rec_income = _MockOllamaRecorder(
+        [
+            _ollama_ok(
+                {
+                    "language": "hi",
+                    "claims": [
+                        {
+                            "claim_type": "verification",
+                            "importance": "core",
+                            "text": "Education Scheme specifies an income eligibility criterion for scholarship.",
+                            "original_text": "शिक्षा योजना में छात्रवृत्ति के लिए आय पात्रता मानदंड निर्धारित है।",
+                            "search_query": "Education Scheme scholarship income eligibility criterion",
+                            "scheme_name": "शिक्षा योजना",
+                            "source_phrase": "छात्रवृत्ति मिलेगी",
+                        },
+                        {
+                            "claim_type": "missing_info",
+                            "importance": "core",
+                            "text": "Applicant income period (monthly or annual) is not stated in the question.",
+                            "original_text": "आवेदक की आय की अवधि (मासिक या वार्षिक) प्रश्न में स्पष्ट नहीं है।",
+                            "search_query": None,
+                            "scheme_name": "शिक्षा योजना",
+                            "source_phrase": None,
+                        },
+                    ],
+                }
+            )
+        ]
+    )
+    res_income = ClaimDecomposer(
+        llm_client=OllamaClient(transport=rec_income.as_transport()),
+        prompt_version="v3",
+    ).decompose(income_q)
+    assert res_income.status == DecompositionStatus.SUCCESS
+    assert res_income.prompt_version == "v3"
+    assert "monthly" not in res_income.claims[0].text.lower()
+    assert res_income.missing_info_count == 1
+    assert res_income.claims[1].search_query is None
+
+    # 2. Incomplete eligibility question preserves missing_info requirement without inventing criteria
+    incomplete_q = "Am I eligible for Synthetic Housing Scheme?"
+    rec_inc = _MockOllamaRecorder(
+        [
+            _ollama_ok(
+                {
+                    "language": "en",
+                    "claims": [
+                        {
+                            "claim_type": "verification",
+                            "importance": "core",
+                            "text": "Synthetic Housing Scheme sets official applicant eligibility criteria.",
+                            "original_text": "Synthetic Housing Scheme sets official applicant eligibility criteria.",
+                            "search_query": "Synthetic Housing Scheme eligibility criteria",
+                            "scheme_name": "Synthetic Housing Scheme",
+                            "source_phrase": "Am I eligible for Synthetic Housing Scheme?",
+                        },
+                        {
+                            "claim_type": "missing_info",
+                            "importance": "core",
+                            "text": "Applicant details required to check eligibility are not stated in the question.",
+                            "original_text": "Applicant details required to check eligibility are not stated in the question.",
+                            "search_query": None,
+                            "scheme_name": "Synthetic Housing Scheme",
+                            "source_phrase": None,
+                        },
+                    ],
+                }
+            )
+        ]
+    )
+    res_inc = ClaimDecomposer(
+        llm_client=OllamaClient(transport=rec_inc.as_transport()),
+        prompt_version="v3",
+    ).decompose(incomplete_q)
+    assert res_inc.status == DecompositionStatus.SUCCESS
+    assert res_inc.verification_count == 1
+    assert res_inc.missing_info_count == 1
+    assert res_inc.claims[1].claim_type == ClaimType.MISSING_INFO
 
 
 # ==============================================================================
