@@ -86,7 +86,10 @@ def detect_gpu_profile(torch_module: Any | None = None) -> GPUProfile:
     total_gb = round(sum(vrams_gb), 2)
     per_gpu_gb = round(min(vrams_gb), 2) if vrams_gb else 0.0
     device_name = str(cuda.get_device_name(0))
-    bf16_supported = bool(getattr(cuda, "is_bf16_supported", lambda: False)())
+    raw_bf16 = bool(getattr(cuda, "is_bf16_supported", lambda: False)())
+    cap_fn = getattr(cuda, "get_device_capability", None)
+    major_cap = int(cap_fn(0)[0]) if callable(cap_fn) else (8 if raw_bf16 else 7)
+    bf16_supported = raw_bf16 and major_cap >= 8
 
     # On 15-16 GB T4 GPUs, 4-bit NF4 leaves headroom for KV cache + BGE-M3 embeddings.
     if per_gpu_gb <= 18.0:
@@ -302,6 +305,12 @@ class HuggingFaceTransformersClient(BaseLLMClient):
             self.effective_quantization = quant
             self._model = AutoModelForCausalLM.from_pretrained(self._model_name, **model_kwargs)
             self._model.eval()
+            gen_cfg = getattr(self._model, "generation_config", None)
+            if gen_cfg is not None and self.temperature == 0.0:
+                gen_cfg.do_sample = False
+                for attr in ("temperature", "top_p", "top_k"):
+                    if hasattr(gen_cfg, attr):
+                        setattr(gen_cfg, attr, None)
             cfg = getattr(self._model, "config", None)
             commit_hash = getattr(cfg, "_commit_hash", None)
             if isinstance(commit_hash, str) and commit_hash.strip():
@@ -351,8 +360,9 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         cuda_active = bool(cuda is not None and cuda.is_available())
         if cuda_active and hasattr(cuda, "reset_peak_memory_stats"):
             try:
-                cuda.reset_peak_memory_stats()
-            except (AttributeError, RuntimeError, ValueError) as exc:
+                for dev_i in range(max(1, int(cuda.device_count()))):
+                    cuda.reset_peak_memory_stats(dev_i)
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug("Ignoring peak memory reset failure: %s", exc)
 
         t_start = time.perf_counter()
@@ -380,9 +390,9 @@ class HuggingFaceTransformersClient(BaseLLMClient):
             }
             if eff_temp > 0.0:
                 gen_kwargs["temperature"] = eff_temp
-            pad_id = getattr(tokenizer, "pad_token_id", None) or getattr(
-                tokenizer, "eos_token_id", None
-            )
+            pad_id = getattr(tokenizer, "pad_token_id", None)
+            if pad_id is None:
+                pad_id = getattr(tokenizer, "eos_token_id", None)
             if pad_id is not None:
                 gen_kwargs["pad_token_id"] = pad_id
 
@@ -420,10 +430,13 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         peak_gpu_mb: float | None = None
         if cuda_active and hasattr(cuda, "max_memory_allocated"):
             try:
-                peak_bytes = int(cuda.max_memory_allocated())
+                peak_bytes = sum(
+                    int(cuda.max_memory_allocated(dev_i))
+                    for dev_i in range(max(1, int(cuda.device_count())))
+                )
                 if peak_bytes > 0:
                     peak_gpu_mb = round(peak_bytes / (1024 * 1024), 2)
-            except (AttributeError, RuntimeError, ValueError) as exc:
+            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug("Peak GPU memory query unavailable: %s", exc)
                 peak_gpu_mb = None
 

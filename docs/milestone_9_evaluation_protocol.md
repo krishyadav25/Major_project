@@ -89,9 +89,9 @@ Defined formally in `backend/app/evaluation/metrics.py` (`METRIC_DEFINITIONS`):
 
 - **Retrieval (`k = 5` unless budget-specified):** `recall_at_k`, `precision_at_k`, `mrr`, `gold_evidence_retrieval_rate` evaluated at `(doc_id, page_number)` pair granularity. Unanswerable questions without gold evidence (`gold_evidence_doc_ids == []`) are excluded from retrieval denominators and NEVER count as 0-recall penalties.
 - **Reasoning & Safety:** `claim_coverage`, `core_claim_coverage`, `claim_verification_accuracy`, `false_covered_rate` (false `COVERED` verdicts on unanswerable/unsupported claims), `contradiction_precision`/`recall`/`f1`, `missing_evidence_detection_rate`, `targeted_retrieval_recovery_rate` (`recovered_round1_claims / missing_round0_core_claims`).
-- **Answer Quality & RAGAS-Aligned Faithfulness:** `answer_correctness` (factual token F1 + key numeric/scheme term recall against verified reference), `faithfulness` (`1 - unsupported_assertions_count / total_assertions_count`, backed by `ResponseGroundingValidator` sentence & numeric checks + optional `llm_judge_faithfulness`), `citation_accuracy`, `citation_completeness`, `eligibility_outcome_correctness`, `clarification_correctness`.
+- **Answer Quality & RAGAS-Aligned Faithfulness:** `lexical_answer_f1` (automated heuristic token+number overlap F1 against verified reference; **not** human-verified semantic accuracy; exposed alongside compatibility alias `answer_correctness`), `faithfulness` (`1 - unsupported_assertions_count / total_assertions_count`, backed by `ResponseGroundingValidator` sentence & numeric checks + optional `llm_judge_faithfulness`), `citation_accuracy`, `citation_completeness`, `eligibility_outcome_correctness`, `clarification_correctness`.
 - **Abstention & Cost:** `abstention_precision`, `abstention_recall`, `abstention_f1`, `incorrect_abstention_rate`, `unsupported_answer_rate`, `mean_e2e_latency_ms`, `median_e2e_latency_ms`, `mean_input_tokens`, `mean_output_tokens`, `peak_gpu_mb`.
-- **Statistical Significance:** `paired_bootstrap_ci()` computes deterministic paired bootstrap 95% confidence intervals (`n_bootstrap = 500`, `seed = 42`) for System D minus Systems A, B, and C.
+- **Statistical Significance:** `paired_bootstrap_ci()` computes deterministic paired **cluster bootstrap** 95% confidence intervals grouped by `family_id` (`cluster_by_family=True`, `n_bootstrap = 500`, `seed = 42`) to account for correlated EN/HI/Hinglish translations within each concept family.
 - **Undefined Denominators:** All metrics return `None` (serialized as `null`/`N/A`) rather than raising `ZeroDivisionError` when eligible denominators equal `0`.
 
 ---
@@ -127,11 +127,12 @@ Designed in `notebooks/kaggle_gpu_evaluation.ipynb` and `backend/app/evaluation/
   - Decoding: deterministic greedy decoding (`temperature=0.0`, `do_sample=False`).
 - **Execution Sequence:**
   1. `python scripts/build_knowledge_base.py --stage all` (or load private Kaggle dataset + `--stage verify` SHA-256 verification).
-  2. `python scripts/run_evaluation_experiment.py --stage calibrate_dev --backend hf --quantization auto --embedding-device cuda --output-dir /kaggle/working/eval_results`
-  3. `python scripts/run_evaluation_experiment.py --stage run_ablations --split dev --backend hf ...`
-  4. `python scripts/run_evaluation_experiment.py --stage run_test --backend hf ...`
-  5. `python scripts/generate_evaluation_charts.py --input-dir /kaggle/working/eval_results --output-dir /kaggle/working/eval_results/charts`
-- **Resumability:** Every run appends question-level JSONL records immediately to `checkpoint.jsonl`; re-running after Kaggle session timeouts skips completed `question_id`s cleanly via `ExperimentExecutor(..., resume=True)`.
+  2. `python scripts/run_evaluation_experiment.py --stage gpu_smoke --backend hf --quantization auto --embedding-device cuda --output-dir /kaggle/working/eval_results` (verifies model load, retrieval, JSON inference, and VRAM on DEV smoke items prior to sweeps).
+  3. `python scripts/run_evaluation_experiment.py --stage calibrate_dev --backend hf --quantization auto --embedding-device cuda --allow-pending-annotations --output-dir /kaggle/working/eval_results` (omit `--allow-pending-annotations` once [docs/evaluation_dataset_review.md](evaluation_dataset_review.md) human sign-off completes).
+  4. `python scripts/run_evaluation_experiment.py --stage run_ablations --split dev --backend hf ...`
+  5. `python scripts/run_evaluation_experiment.py --stage run_test --backend hf ...` (requires explicit `APPROVE_HELD_OUT_TEST = True` gate in the notebook).
+  6. `python scripts/generate_evaluation_charts.py --input-dir /kaggle/working/eval_results --output-dir /kaggle/working/eval_results/charts`
+- **Resumability & Compatibility Guards:** Every run appends question-level JSONL records immediately to `checkpoint.jsonl` paired with a SHA-256 `checkpoint_config.json` fingerprint; incompatible resume configurations fail fast (`ValueError`), preventing mixed-model or mixed-threshold checkpoints.
 
 ---
 

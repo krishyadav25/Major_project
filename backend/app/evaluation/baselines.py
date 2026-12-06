@@ -14,6 +14,7 @@ from app.evaluation.ablations import AblationConfig
 from app.evaluation.models import EvaluationQuestion, QuestionRunResult
 from app.generation import (
     EvidenceSufficiencyStatus,
+    GeneratedAnswer,
     GroundedAnswerGenerator,
     ResponseGroundingValidator,
     ResponseStatus,
@@ -31,6 +32,7 @@ from app.reasoning import (
     DecompositionResult,
     DecompositionStatus,
     EvidenceExtractor,
+    EvidenceUnit,
     EvidenceValidator,
     GateDecision,
     LLMGenerationResult,
@@ -274,13 +276,13 @@ def _baseline_reasoning_from_chunks(
         chunk_store[sr.chunk_id] = rc
         ev_id = make_evidence_id(cid, sr.chunk_id)
         evs.append(
-            {
-                "evidence_id": ev_id,
-                "claim_id": cid,
-                "chunk_id": sr.chunk_id,
-                "relevant_span": sr.text,
-                "retrieval_round": 0,
-            }
+            EvidenceUnit(
+                evidence_id=ev_id,
+                claim_id=cid,
+                chunk_id=sr.chunk_id,
+                relevant_span=sr.text,
+                retrieval_round=0,
+            )
         )
         verifs.append(
             VerificationResult(
@@ -289,7 +291,7 @@ def _baseline_reasoning_from_chunks(
                 chunk_id=sr.chunk_id,
                 label=VerificationLabel.SUPPORTS,
                 confidence=1.0,
-                cited_span=sr.text[:220],
+                cited_span=sr.text,
                 is_valid=True,
             )
         )
@@ -310,7 +312,7 @@ def _baseline_reasoning_from_chunks(
             claims=[claim],
         ),
         chunk_store=chunk_store,
-        evidence_units=evs,  # type: ignore[arg-type]
+        evidence_units=evs,
         verifications=verifs,
         conflicts=[],
         gate_decision=GateDecision(
@@ -336,11 +338,12 @@ def _baseline_reasoning_from_chunks(
 
 def _evaluate_assertion_stats(
     generator: GroundedAnswerGenerator,
+    ans: GeneratedAnswer | None,
     raw_llm_outputs: Sequence[str],
     turn: AssistantTurnResult,
 ) -> tuple[int, int]:
-    """Audit raw LLM output assertions deterministically for faithfulness measurement."""
-    if not raw_llm_outputs:
+    """Audit raw LLM output assertions deterministically when answer generation used the LLM."""
+    if ans is None or ans.generation_model is None or not raw_llm_outputs:
         return 0, 0
     facts, cits, unresolved, has_conflict = generator._extract_facts_and_unresolved(turn)
     last_raw = raw_llm_outputs[-1]
@@ -371,6 +374,7 @@ class _StandardBaselineRunner:
         manifest: CorpusManifest | None = None,
         top_k: int = 5,
         max_context_tokens: int | None = None,
+        generation_prompt_version: str = "v1",
         use_eligibility_engine: bool = True,
         dense_retriever: ChromaDenseRetriever | None = None,
         hybrid_retriever: HybridRetriever | None = None,
@@ -391,6 +395,7 @@ class _StandardBaselineRunner:
         self.generator = GroundedAnswerGenerator(
             llm_client=self.metered_llm,
             manifest=self.manifest,
+            prompt_version=generation_prompt_version,
         )
 
     def _retrieve(self, query: str, scheme_filter: str | None) -> list[SearchResult]:
@@ -426,7 +431,11 @@ class _StandardBaselineRunner:
         t_start = time.perf_counter()
 
         understanding = self.understander.understand(question.original_question)
-        scheme_filter = retrieval_scheme_filter(question.scheme_id)
+        scheme_filter = (
+            retrieval_scheme_filter(understanding.primary_scheme)
+            if understanding.primary_scheme
+            else None
+        )
 
         t_ret0 = time.perf_counter()
         raw_chunks = self._retrieve(understanding.rewritten_query, scheme_filter)
@@ -440,9 +449,13 @@ class _StandardBaselineRunner:
         )
 
         assessment = None
-        if self.use_eligibility_engine and understanding.intent == QueryIntent.ELIGIBILITY:
+        if (
+            self.use_eligibility_engine
+            and understanding.intent == QueryIntent.ELIGIBILITY
+            and understanding.primary_scheme
+        ):
             assessment = self.eligibility_engine.evaluate(
-                scheme_name=understanding.primary_scheme or question.scheme_id,
+                scheme_name=understanding.primary_scheme,
                 profile=understanding.extracted_profile,
                 reasoning_result=rr,
             )
@@ -457,9 +470,9 @@ class _StandardBaselineRunner:
             created_at=now,
             updated_at=now,
             expires_at=now,
-            active_scheme=understanding.primary_scheme or question.scheme_id,
+            active_scheme=understanding.primary_scheme,
             active_intent=understanding.intent,
-            preferred_language=question.language,
+            preferred_language=understanding.language,
             applicant_profile=understanding.extracted_profile,
         )
         turn = AssistantTurnResult(
@@ -478,7 +491,7 @@ class _StandardBaselineRunner:
             ans = self.generator.generate(turn)
             resp = build_chat_response(turn, ans)
             bad_a, tot_a = _evaluate_assertion_stats(
-                self.generator, self.metered_llm.raw_outputs, turn
+                self.generator, ans, self.metered_llm.raw_outputs, turn
             )
             err = None
         except OllamaClientError as exc:
@@ -556,6 +569,7 @@ class VanillaDenseRAGRunner(_StandardBaselineRunner):
         llm_client: BaseLLMClient,
         manifest: CorpusManifest | None = None,
         top_k: int = 5,
+        generation_prompt_version: str = "v1",
         use_eligibility_engine: bool = True,
     ) -> None:
         super().__init__(
@@ -563,6 +577,7 @@ class VanillaDenseRAGRunner(_StandardBaselineRunner):
             llm_client=llm_client,
             manifest=manifest,
             top_k=top_k,
+            generation_prompt_version=generation_prompt_version,
             use_eligibility_engine=use_eligibility_engine,
             dense_retriever=dense_retriever,
         )
@@ -578,6 +593,7 @@ class HybridRAGRunner(_StandardBaselineRunner):
         llm_client: BaseLLMClient,
         manifest: CorpusManifest | None = None,
         top_k: int = 5,
+        generation_prompt_version: str = "v1",
         use_eligibility_engine: bool = True,
     ) -> None:
         super().__init__(
@@ -585,6 +601,7 @@ class HybridRAGRunner(_StandardBaselineRunner):
             llm_client=llm_client,
             manifest=manifest,
             top_k=top_k,
+            generation_prompt_version=generation_prompt_version,
             use_eligibility_engine=use_eligibility_engine,
             hybrid_retriever=hybrid_retriever,
         )
@@ -601,6 +618,7 @@ class BudgetMatchedHybridRAGRunner(_StandardBaselineRunner):
         manifest: CorpusManifest | None = None,
         top_k: int = 8,
         max_context_tokens: int = 1800,
+        generation_prompt_version: str = "v1",
         use_eligibility_engine: bool = True,
     ) -> None:
         super().__init__(
@@ -609,6 +627,7 @@ class BudgetMatchedHybridRAGRunner(_StandardBaselineRunner):
             manifest=manifest,
             top_k=top_k,
             max_context_tokens=max_context_tokens,
+            generation_prompt_version=generation_prompt_version,
             use_eligibility_engine=use_eligibility_engine,
             hybrid_retriever=hybrid_retriever,
         )
@@ -766,20 +785,35 @@ class AdaptedReasoningRAGRunner:
                         missing_core += 1
                     elif item.status == ClaimStatus.CONFLICT:
                         conflicting_core += 1
+            r0_chunks = {c.chunk_id for c in chunks if c.retrieval_round == 0}
             r1_chunks = {c.chunk_id for c in chunks if c.retrieval_round == 1}
-            if r1_chunks:
-                miss_r0 = max(
-                    1, len({eu.claim_id for eu in rr.evidence_units if eu.retrieval_round == 1})
-                )
+            if rr.total_retrieval_rounds == 2 and self.ablation.use_targeted_retrieval:
                 for item in rr.gate_decision.per_claim:
-                    if item.status == ClaimStatus.COVERED and any(
-                        eu.claim_id == item.claim_id and eu.chunk_id in r1_chunks
-                        for eu in rr.evidence_units
+                    if (
+                        item.claim_type == ClaimType.MISSING_INFO
+                        or item.importance != ClaimImportance.CORE
                     ):
-                        rec_r1 += 1
+                        continue
+                    had_r0_support = any(
+                        v.claim_id == item.claim_id
+                        and v.is_valid
+                        and v.label == VerificationLabel.SUPPORTS
+                        and v.confidence >= self.ablation.confidence_threshold
+                        and v.chunk_id in r0_chunks
+                        for v in rr.verifications
+                    )
+                    if not had_r0_support:
+                        miss_r0 += 1
+                        if item.status == ClaimStatus.COVERED and any(
+                            eu.claim_id == item.claim_id and eu.chunk_id in r1_chunks
+                            for eu in rr.evidence_units
+                        ):
+                            rec_r1 += 1
 
         false_cov = covered_core if not question.corpus_answerable else 0
-        bad_a, tot_a = _evaluate_assertion_stats(self.generator, self.metered_llm.raw_outputs, turn)
+        bad_a, tot_a = _evaluate_assertion_stats(
+            self.generator, ans, self.metered_llm.raw_outputs, turn
+        )
         abstained = resp.response_status in {
             ResponseStatus.INSUFFICIENT_EVIDENCE,
             ResponseStatus.UNSUPPORTED_SCHEME,

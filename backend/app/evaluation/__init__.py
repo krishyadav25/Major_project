@@ -28,6 +28,7 @@ from app.evaluation.dataset import (
     dataset_summary,
     load_evaluation_dataset,
     save_evaluation_dataset,
+    validate_all_human_approved,
     validate_gold_evidence_against_manifest,
     validate_no_family_leakage,
 )
@@ -108,6 +109,7 @@ __all__ = [
     "load_evaluation_dataset",
     "paired_bootstrap_ci",
     "save_evaluation_dataset",
+    "validate_all_human_approved",
     "validate_gold_evidence_against_manifest",
     "validate_no_family_leakage",
 ]

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from app.evaluation.dataset import validate_all_human_approved
 from app.evaluation.metrics import compute_stratified_metrics
 from app.evaluation.models import (
+    AnnotationStatus,
     EvaluationQuestion,
     EvaluationSplit,
     ExperimentRunManifest,
@@ -148,6 +151,34 @@ class ExperimentExecutor:
         self.seed = seed
         self.is_mocked_dry_run = is_mocked_dry_run
 
+    def _build_config_snapshot(
+        self,
+        *,
+        run_id: str,
+        runner: EvaluationRunnerProtocol,
+        split: EvaluationSplit,
+        retrieval_top_k: int,
+        confidence_threshold: float,
+        budget_config: dict[str, object],
+        question_ids: Sequence[str],
+    ) -> dict[str, object]:
+        return {
+            "run_id": run_id,
+            "system_name": runner.system_name,
+            "ablation_name": runner.ablation_name,
+            "split": split.value,
+            "seed": self.seed,
+            "model_name": self.model_name,
+            "model_revision": self.model_revision,
+            "quantization": self.quantization,
+            "prompt_versions": self.prompt_versions,
+            "retrieval_top_k": retrieval_top_k,
+            "confidence_threshold": confidence_threshold,
+            "budget_config": budget_config,
+            "is_mocked_dry_run": self.is_mocked_dry_run,
+            "question_ids": list(question_ids),
+        }
+
     def run_experiment(
         self,
         *,
@@ -156,19 +187,68 @@ class ExperimentExecutor:
         questions: Sequence[EvaluationQuestion],
         split: EvaluationSplit,
         resume: bool = True,
+        require_human_approved: bool | None = None,
         retrieval_top_k: int = 5,
         confidence_threshold: float = 0.6,
         budget_config: dict[str, object] | None = None,
     ) -> tuple[ExperimentRunManifest, dict[str, object]]:
         """Run or resume a system configuration on ``questions`` cleanly."""
+        enforce_approval = (
+            not self.is_mocked_dry_run if require_human_approved is None else require_human_approved
+        )
+        if enforce_approval:
+            validate_all_human_approved(questions)
+
+        approved_cnt = sum(
+            1 for q in questions if q.annotation_status == AnnotationStatus.HUMAN_APPROVED
+        )
+        pending_cnt = len(questions) - approved_cnt
+        approval_status = "human_approved" if pending_cnt == 0 else "contains_pending_human_review"
+
         self.output_dir.mkdir(parents=True, exist_ok=True)
         run_dir = self.output_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         ckpt_path = run_dir / "checkpoint.jsonl"
+        ckpt_meta_path = run_dir / "checkpoint_config.json"
 
-        completed = load_checkpoint_results(ckpt_path) if resume else {}
-        if not resume and ckpt_path.exists():
+        snapshot = self._build_config_snapshot(
+            run_id=run_id,
+            runner=runner,
+            split=split,
+            retrieval_top_k=retrieval_top_k,
+            confidence_threshold=confidence_threshold,
+            budget_config=budget_config or {},
+            question_ids=[q.question_id for q in questions],
+        )
+        fingerprint = hashlib.sha256(
+            json.dumps(snapshot, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        completed: dict[str, QuestionRunResult] = {}
+        if resume and ckpt_path.exists():
+            if not ckpt_meta_path.is_file():
+                raise ValueError(
+                    f"Cannot resume checkpoint {ckpt_path}: missing checkpoint_config.json "
+                    "to verify configuration compatibility (rerun with resume=False)."
+                )
+            prev = json.loads(ckpt_meta_path.read_text(encoding="utf-8"))
+            if prev.get("config_fingerprint") != fingerprint:
+                raise ValueError(
+                    f"Incompatible resume checkpoint configuration in {run_dir}: "
+                    f"expected {fingerprint[:12]}, found {str(prev.get('config_fingerprint'))[:12]}. "
+                    "Use a new --output-dir or rerun with resume=False."
+                )
+            completed = load_checkpoint_results(ckpt_path)
+        elif not resume and ckpt_path.exists():
             ckpt_path.unlink()
+
+        ckpt_meta_path.write_text(
+            json.dumps(
+                {"config_fingerprint": fingerprint, "snapshot": snapshot},
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
         started_at = datetime.now(UTC).isoformat()
         ordered_results: list[QuestionRunResult] = []
@@ -201,6 +281,10 @@ class ExperimentExecutor:
             started_at=started_at,
             completed_at=completed_at,
             is_mocked_dry_run=self.is_mocked_dry_run,
+            approved_annotation_count=approved_cnt,
+            pending_annotation_count=pending_cnt,
+            benchmark_approval_status=approval_status,
+            config_fingerprint=fingerprint,
             results=ordered_results,
         )
 

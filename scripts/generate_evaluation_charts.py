@@ -345,11 +345,13 @@ def _maybe_render_matplotlib_png(
 def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
     """Generate comparison tables, SVG/PNG charts, and summary HTML report."""
     runs, any_dry_run = _load_runs(input_dir)
-    banner = (
-        "SYNTHETIC ENGINEERING VALIDATION (MOCK BACKEND DRY RUN — NOT REAL BENCHMARK DATA)"
-        if any_dry_run
-        else None
-    )
+    any_pending = any(r["manifest"].pending_annotation_count > 0 for r in runs)
+    if any_dry_run:
+        banner = "SYNTHETIC ENGINEERING VALIDATION (MOCK BACKEND DRY RUN — NOT REAL BENCHMARK DATA)"
+    elif any_pending:
+        banner = "PRELIMINARY RUN ON PENDING_HUMAN_REVIEW ANNOTATIONS — NOT FINAL HUMAN-APPROVED BENCHMARK"
+    else:
+        banner = None
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Identify baseline system runs (prefer TEST if present, otherwise DEV)
@@ -388,7 +390,7 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
         "Recall@K",
         "CoreClaimCov",
         "FalseCovRate",
-        "AnswerCorrect",
+        "LexicalAnsF1(Heur.)",
         "Faithfulness",
         "CiteAcc",
         "AbstentionF1",
@@ -428,7 +430,7 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
         "CoreClaimCov",
         "FalseCovRate",
         "TargetedRecovery",
-        "AnswerCorrect",
+        "LexicalAnsF1(Heur.)",
         "Faithfulness",
         "AbstentionF1",
         "MeanE2E_ms",
@@ -523,7 +525,7 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
             "01_baseline_comparison.svg",
             "Overall System Comparison (Systems A-D)",
             f"Evaluated on {preferred_split.upper()} split",
-            ["CoreClaimCov", "AnswerCorrect", "Faithfulness", "CitationAcc", "AbstentionF1"],
+            ["CoreClaimCov", "LexicalAnsF1*", "Faithfulness", "CitationAcc", "AbstentionF1"],
             [
                 (
                     SYSTEM_DISPLAY.get(r["manifest"].system_name, r["manifest"].system_name),
@@ -560,9 +562,9 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
         )
         _emit_bar(
             "03_answer_faithfulness_citations.svg",
-            "Answer Quality, Faithfulness, and Citation Precision",
-            "Comparison across Systems A-D",
-            ["AnswerCorrectness", "Faithfulness", "CitationAccuracy", "CitationCompleteness"],
+            "Automated Lexical F1 (*Heuristic), Faithfulness, and Citation Precision",
+            "Note: LexicalAnsF1* measures token/number overlap only (NOT human semantic verification)",
+            ["LexicalAnsF1*", "Faithfulness", "CitationAccuracy", "CitationCompleteness"],
             [
                 (
                     SYSTEM_DISPLAY.get(r["manifest"].system_name, r["manifest"].system_name),
@@ -652,7 +654,7 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
                         ],
                     ),
                     (
-                        "AnswerCorrect",
+                        "LexicalAnsF1*",
                         [
                             _metric_val(
                                 sys_d["metrics"]["by_language"][lg], "answer", "answer_correctness"
@@ -698,7 +700,7 @@ def generate_all_artifacts(input_dir: Path, output_dir: Path) -> dict[str, Any]:
                         ],
                     ),
                     (
-                        "AnswerCorrect",
+                        "LexicalAnsF1*",
                         [
                             _metric_val(
                                 sys_d["metrics"]["by_scheme"][sc], "answer", "answer_correctness"

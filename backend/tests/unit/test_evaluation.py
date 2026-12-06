@@ -48,6 +48,7 @@ def _make_q(
     scheme: str = "PM-Kisan",
     cat: QuestionCategory = QuestionCategory.FACTUAL_BENEFIT,
     answerable: bool = True,
+    answerability: AnswerabilityStatus | None = None,
     doc_ids: list[str] | None = None,
     pages: list[int] | None = None,
     claims: list[ExpectedAtomicClaim] | None = None,
@@ -81,7 +82,8 @@ def _make_q(
         gold_evidence_spans=["Rs. 6000 per year"] if answerable else [],
         expected_eligibility_outcome=elig,
         expected_clarification_required=clarif,
-        answerability=(
+        answerability=answerability
+        or (
             AnswerabilityStatus.ANSWERABLE_CORPUS
             if answerable
             else AnswerabilityStatus.UNANSWERABLE_CORPUS_MISSING
@@ -219,7 +221,12 @@ def test_deterministic_family_split_stays_balanced_and_leakage_free() -> None:
 def test_compute_all_metrics_math_and_edge_cases() -> None:
     q_ans = _make_q("q1", answerable=True, elig=EligibilityOutcome.ELIGIBLE)
     q_unans = _make_q("q2", answerable=False, cat=QuestionCategory.UNANSWERABLE)
-    q_conf = _make_q("q3", answerable=True, cat=QuestionCategory.CONTRADICTORY_OUTDATED)
+    q_conf = _make_q(
+        "q3",
+        answerable=True,
+        cat=QuestionCategory.CONTRADICTORY_OUTDATED,
+        answerability=AnswerabilityStatus.CONFLICTING_EVIDENCE,
+    )
     q_amb = _make_q(
         "q4",
         answerable=False,
@@ -448,3 +455,84 @@ def test_hf_client_gpu_detection_and_offline_injected_generation() -> None:
     )
     with pytest.raises(OllamaResponseError, match="empty completion"):
         empty_client.generate("Test")
+
+
+def test_cluster_bootstrap_accounts_for_correlated_family_translations() -> None:
+    qs = []
+    res_a = []
+    res_b = []
+    for f_idx in range(2):
+        fid = f"corr_fam_{f_idx}"
+        for lang in ("en", "hi", "hinglish"):
+            q = _make_q(f"{fid}_{lang}", family_id=fid, lang=lang)
+            qs.append(q)
+            res_a.append(_make_res(q, answer="wrong mismatch"))
+            res_b.append(_make_res(q, answer=q.expected_answer))
+
+    ci = paired_bootstrap_ci(
+        qs,
+        res_a,
+        res_b,
+        metric_group="answer",
+        metric_name="lexical_answer_f1",
+        n_bootstrap=40,
+        seed=42,
+        cluster_by_family=True,
+    )
+    assert ci["cluster_unit"] == "family_id"
+    assert ci["n_families"] == 2
+    assert ci["n_questions"] == 6
+    assert ci["n"] == 2.0
+    assert ci["mean_diff"] is not None and ci["mean_diff"] > 0.0
+
+
+def test_multidoc_gold_pairs_and_pending_annotation_guard() -> None:
+    from app.evaluation.dataset import validate_all_human_approved
+    from app.evaluation.metrics import _gold_pairs_for_question
+
+    q = _make_q(
+        "multi_doc_q",
+        doc_ids=["doc_a", "doc_b"],
+        pages=[2, 3, 4],
+        claims=[
+            ExpectedAtomicClaim(claim_index=0, text="c1", gold_doc_ids=["doc_a"], gold_pages=[2]),
+            ExpectedAtomicClaim(claim_index=1, text="c2", gold_doc_ids=["doc_a"], gold_pages=[3]),
+            ExpectedAtomicClaim(claim_index=2, text="c3", gold_doc_ids=["doc_b"], gold_pages=[4]),
+        ],
+    )
+    pairs = _gold_pairs_for_question(q)
+    assert pairs == [("doc_a", 2), ("doc_a", 3), ("doc_b", 4)]
+
+    m = compute_all_metrics([q], [_make_res(q, doc_ids=["doc_a"], pages=[2])])
+    assert "lexical_answer_f1" in m["answer"]
+    assert any(spec.name == "lexical_answer_f1" for spec in METRIC_DEFINITIONS)
+
+    with pytest.raises(ValueError, match="Human annotation approval required"):
+        validate_all_human_approved([q])
+
+
+def test_baseline_reasoning_preserves_full_512_char_chunk_text() -> None:
+    from app.evaluation.baselines import _baseline_reasoning_from_chunks
+    from app.reasoning import EvidenceUnit
+    from app.retrieval.models import SearchResult
+
+    long_text = (
+        "Prefix sentence about PM-KISAN. " + ("X" * 350) + " Suffix key figure Rs. 6000 per year."
+    )
+    sr = SearchResult(
+        chunk_id="c_long",
+        doc_id="doc_pmk",
+        filename="pmk.pdf",
+        page_number=2,
+        chunk_index=0,
+        scheme_name="PM-Kisan",
+        text=long_text,
+        score=0.9,
+        source_citation="[PM-Kisan] pmk.pdf (Page 2)",
+    )
+    rr = _baseline_reasoning_from_chunks(
+        question=_make_q("q_long"), chunks=[sr], scheme_hint="PM-Kisan"
+    )
+    assert isinstance(rr.evidence_units[0], EvidenceUnit)
+    assert len(rr.verifications[0].cited_span) == len(long_text)
+    assert "Rs. 6000 per year" in rr.verifications[0].cited_span

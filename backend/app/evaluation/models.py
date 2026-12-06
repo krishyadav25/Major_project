@@ -160,4 +160,8 @@ class ExperimentRunManifest(BaseModel):
     started_at: str
     completed_at: str | None = None
     is_mocked_dry_run: bool = False
+    approved_annotation_count: int = 0
+    pending_annotation_count: int = 0
+    benchmark_approval_status: str = "pending_human_review"
+    config_fingerprint: str = ""
     results: list[QuestionRunResult] = Field(default_factory=list)

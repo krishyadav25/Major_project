@@ -203,3 +203,132 @@ def test_dry_run_cli_and_chart_generation_pipeline(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         generate_all_artifacts(tmp_path / "missing_dir", chart_out)
+
+
+def test_no_test_label_leakage_checkpoint_mismatch_and_pending_guard(tmp_path: Path) -> None:
+    manifest = load_corpus_manifest(DEFAULT_MANIFEST_PATH)
+    q_sample = load_evaluation_dataset()[0]
+    canary_ans = "CANARY_SECRET_GOLD_ANSWER_9911"
+    canary_span = "CANARY_GOLD_EVIDENCE_SPAN_8822"
+    probe_q = q_sample.model_copy(
+        update={
+            "question_id": "canary_q",
+            "original_question": "Am I eligible for PM Awas Yojana?",
+            "language": "hi",  # mismatch from English query to verify System doesn't read label
+            "scheme_id": "Ayushman Bharat",  # mismatched gold scheme canary
+            "expected_answer": canary_ans,
+            "gold_evidence_spans": [canary_span],
+        }
+    )
+
+    retriever = build_mock_inmemory_retriever([q_sample], manifest)
+    base_llm = DeterministicMockEvalLLMClient(questions=[q_sample])
+    seen_prompts: list[str] = []
+
+    class _SpyLLM:
+        model_name = "spy-eval"
+
+        def generate(self, prompt: str, **kwargs):
+            seen_prompts.append(f"{kwargs.get('system_prompt', '')}\n{prompt}")
+            return base_llm.generate(prompt, **kwargs)
+
+    spy_llm = _SpyLLM()
+    for runner in (
+        VanillaDenseRAGRunner(
+            dense_retriever=retriever.dense_retriever, llm_client=spy_llm, manifest=manifest
+        ),
+        HybridRAGRunner(hybrid_retriever=retriever, llm_client=spy_llm, manifest=manifest),
+        BudgetMatchedHybridRAGRunner(
+            hybrid_retriever=retriever, llm_client=spy_llm, manifest=manifest
+        ),
+        AdaptedReasoningRAGRunner(
+            hybrid_retriever=retriever, llm_client=spy_llm, manifest=manifest
+        ),
+    ):
+        runner.evaluate_question(probe_q)
+
+    joined_prompts = "\n".join(seen_prompts)
+    assert canary_ans not in joined_prompts
+    assert canary_span not in joined_prompts
+    assert "Ayushman Bharat" not in joined_prompts or "PM Awas Yojana" in joined_prompts
+
+    # 1) Block unapproved pending items when require_human_approved=True
+    executor = ExperimentExecutor(
+        output_dir=tmp_path / "guarded",
+        model_name="mock-qwen2.5",
+        is_mocked_dry_run=False,
+    )
+    sys_d = AdaptedReasoningRAGRunner(
+        hybrid_retriever=retriever, llm_client=base_llm, manifest=manifest
+    )
+    with pytest.raises(ValueError, match="Human annotation approval required"):
+        executor.run_experiment(
+            run_id="blocked_run",
+            runner=sys_d,
+            questions=[q_sample],
+            split=EvaluationSplit.DEV,
+        )
+
+    # 2) Block mismatched config resume cleanly
+    exec_v1 = ExperimentExecutor(
+        output_dir=tmp_path / "mismatch",
+        model_name="mock-qwen2.5",
+        is_mocked_dry_run=True,
+    )
+    exec_v1.run_experiment(
+        run_id="cfg_test",
+        runner=sys_d,
+        questions=[q_sample],
+        split=EvaluationSplit.DEV,
+        confidence_threshold=0.5,
+        resume=False,
+    )
+    with pytest.raises(ValueError, match="Incompatible resume checkpoint configuration"):
+        exec_v1.run_experiment(
+            run_id="cfg_test",
+            runner=sys_d,
+            questions=[q_sample],
+            split=EvaluationSplit.DEV,
+            confidence_threshold=0.7,
+            resume=True,
+        )
+
+    # 3) CLI refuses real backend run without --allow-pending-annotations
+    with pytest.raises(ValueError, match="Human annotation approval required"):
+        run_eval_main(
+            [
+                "--stage",
+                "calibrate_dev",
+                "--backend",
+                "ollama",
+                "--output-dir",
+                str(tmp_path / "blocked_cli"),
+            ]
+        )
+
+
+def test_gpu_smoke_stage_validates_dev_only_and_writes_report(tmp_path: Path) -> None:
+    import json
+
+    from scripts.run_evaluation_experiment import run_gpu_smoke_stage
+
+    manifest = load_corpus_manifest(DEFAULT_MANIFEST_PATH)
+    dev_items = load_evaluation_dataset()[:2]
+    retriever = build_mock_inmemory_retriever(dev_items, manifest)
+    llm = DeterministicMockEvalLLMClient(questions=dev_items)
+
+    smoke_dir = tmp_path / "smoke"
+    payload = run_gpu_smoke_stage(
+        output_dir=smoke_dir,
+        retriever=retriever,
+        llm_client=llm,
+        manifest=manifest,
+        dev_questions=dev_items,
+        smoke_limit=2,
+    )
+    assert payload["held_out_test_touched"] is False
+    assert payload["smoke_question_count"] == 2
+    assert (smoke_dir / "gpu_smoke_report.json").is_file()
+    saved = json.loads((smoke_dir / "gpu_smoke_report.json").read_text(encoding="utf-8"))
+    assert saved["dense_index_count"] > 0
+    assert saved["bm25_index_count"] > 0

@@ -82,9 +82,9 @@ METRIC_DEFINITIONS: tuple[MetricSpec, ...] = (
     MetricSpec(
         name="contradiction_f1",
         group="reasoning",
-        formula="2 * P * R / (P + R) comparing (detected_conflicts_count > 0) vs category == contradictory_outdated",
+        formula="2 * P * R / (P + R) comparing (detected_conflicts_count > 0) vs (category == contradictory_outdated and answerability == conflicting_evidence)",
         missing_handling="Returns None when precision and recall are both 0 or undefined.",
-        unanswerable_handling="Non-contradictory unanswerable items count as negative class.",
+        unanswerable_handling="Non-conflicting temporal provisos marked answerable_corpus are excluded from positive conflict class.",
         evaluator_type="deterministic",
     ),
     MetricSpec(
@@ -96,11 +96,11 @@ METRIC_DEFINITIONS: tuple[MetricSpec, ...] = (
         evaluator_type="deterministic",
     ),
     MetricSpec(
-        name="answer_correctness",
+        name="lexical_answer_f1",
         group="answer",
-        formula="Mean normalized token/number F1 overlap between generated_answer and expected_answer",
+        formula="Mean normalized token/number F1 overlap between generated_answer and expected_answer (automated heuristic only; NOT human semantic accuracy)",
         missing_handling="Returns None when zero eligible responses exist.",
-        unanswerable_handling="Evaluated on fully/partially answerable items; unanswerable evaluated via abstention metrics.",
+        unanswerable_handling="Evaluated on answerable/partial/conflicting items; unanswerable evaluated via abstention metrics.",
         evaluator_type="heuristic",
     ),
     MetricSpec(
@@ -167,6 +167,18 @@ def _pair_set(doc_ids: Sequence[str], pages: Sequence[int]) -> list[tuple[str, i
             if (d, None) not in pairs:
                 pairs.append((d, None))
     return pairs
+
+
+def _gold_pairs_for_question(q: EvaluationQuestion) -> list[tuple[str, int | None]]:
+    """Collect exact gold ``(doc_id, page_number)`` pairs preferring claim-level alignment."""
+    claim_pairs: list[tuple[str, int | None]] = []
+    for clm in q.expected_claims:
+        for pair in _pair_set(clm.gold_doc_ids, clm.gold_pages):
+            if pair[1] is not None and pair not in claim_pairs:
+                claim_pairs.append(pair)
+    if claim_pairs:
+        return claim_pairs
+    return _pair_set(q.gold_evidence_doc_ids, q.gold_evidence_pages)
 
 
 def _pair_matches_gold(
@@ -272,7 +284,7 @@ def compute_all_metrics(
     gpu_peaks: list[float] = []
 
     for q, res in paired:
-        gold_pairs = _pair_set(q.gold_evidence_doc_ids, q.gold_evidence_pages)
+        gold_pairs = _gold_pairs_for_question(q)
         ret_pairs_top_k = _pair_set(res.retrieved_doc_ids[:k], res.retrieved_pages[:k])
         cit_pairs = _pair_set(res.cited_doc_ids, res.cited_pages)
 
@@ -309,7 +321,10 @@ def compute_all_metrics(
         verifier_valid_sum += res.verifier_pairs_valid
         verifier_total_sum += res.verifier_pairs_total
 
-        is_gold_conflict = q.category == QuestionCategory.CONTRADICTORY_OUTDATED
+        is_gold_conflict = (
+            q.category == QuestionCategory.CONTRADICTORY_OUTDATED
+            and q.answerability == AnswerabilityStatus.CONFLICTING_EVIDENCE
+        )
         pred_conflict = res.detected_conflicts_count > 0
         if is_gold_conflict and pred_conflict:
             tp_conflict += 1
@@ -425,6 +440,7 @@ def compute_all_metrics(
             "targeted_retrieval_recovery_rate": _safe_div(rec_round1_sum, miss_round0_sum),
         },
         "answer": {
+            "lexical_answer_f1": _safe_div(sum(ans_correct_scores), len(ans_correct_scores)),
             "answer_correctness": _safe_div(sum(ans_correct_scores), len(ans_correct_scores)),
             "faithfulness": faithfulness,
             "citation_accuracy": _safe_div(cit_matched_emitted, cit_total_emitted),
@@ -495,22 +511,42 @@ def paired_bootstrap_ci(
     results_system_b: Sequence[QuestionRunResult],
     *,
     metric_group: str = "answer",
-    metric_name: str = "answer_correctness",
+    metric_name: str = "lexical_answer_f1",
     n_bootstrap: int = 500,
     seed: int = 42,
-) -> dict[str, float | None]:
-    """Deterministic paired bootstrap 95% confidence interval for (System B - System A)."""
+    cluster_by_family: bool = True,
+) -> dict[str, Any]:
+    """Deterministic paired bootstrap 95% CI clustered by ``family_id`` (System B - System A)."""
     map_a = {r.question_id: r for r in results_system_a}
     map_b = {r.question_id: r for r in results_system_b}
     common_qs = [q for q in questions if q.question_id in map_a and q.question_id in map_b]
     if not common_qs:
-        return {"mean_diff": None, "ci_low": None, "ci_high": None, "n": 0}
+        return {
+            "mean_diff": None,
+            "ci_low": None,
+            "ci_high": None,
+            "n": 0,
+            "n_questions": 0,
+            "n_families": 0,
+            "cluster_unit": "family_id" if cluster_by_family else "question_id",
+        }
+
+    clusters: list[list[EvaluationQuestion]]
+    if cluster_by_family:
+        by_fam: dict[str, list[EvaluationQuestion]] = defaultdict(list)
+        for q in common_qs:
+            by_fam[q.family_id].append(q)
+        clusters = [by_fam[fid] for fid in sorted(by_fam)]
+    else:
+        clusters = [[q] for q in common_qs]
 
     rng = random.Random(seed)
     diffs: list[float] = []
-    n = len(common_qs)
+    n_clusters = len(clusters)
     for _ in range(n_bootstrap):
-        sample_qs = [common_qs[rng.randrange(n)] for _ in range(n)]
+        sample_qs: list[EvaluationQuestion] = []
+        for _ in range(n_clusters):
+            sample_qs.extend(clusters[rng.randrange(n_clusters)])
         ma = compute_all_metrics(sample_qs, [map_a[q.question_id] for q in sample_qs])
         mb = compute_all_metrics(sample_qs, [map_b[q.question_id] for q in sample_qs])
         va = ma.get(metric_group, {}).get(metric_name)
@@ -518,8 +554,17 @@ def paired_bootstrap_ci(
         if va is not None and vb is not None:
             diffs.append(float(vb) - float(va))
 
+    n_fams = len({q.family_id for q in common_qs})
     if not diffs:
-        return {"mean_diff": None, "ci_low": None, "ci_high": None, "n": n}
+        return {
+            "mean_diff": None,
+            "ci_low": None,
+            "ci_high": None,
+            "n": n_fams if cluster_by_family else len(common_qs),
+            "n_questions": len(common_qs),
+            "n_families": n_fams,
+            "cluster_unit": "family_id" if cluster_by_family else "question_id",
+        }
 
     diffs.sort()
     low_idx = max(0, int(0.025 * len(diffs)))
@@ -528,5 +573,8 @@ def paired_bootstrap_ci(
         "mean_diff": round(sum(diffs) / len(diffs), 4),
         "ci_low": round(diffs[low_idx], 4),
         "ci_high": round(diffs[high_idx], 4),
-        "n": float(n),
+        "n": float(n_fams if cluster_by_family else len(common_qs)),
+        "n_questions": len(common_qs),
+        "n_families": n_fams,
+        "cluster_unit": "family_id" if cluster_by_family else "question_id",
     }

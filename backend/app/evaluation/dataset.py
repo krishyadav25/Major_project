@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from app.core.config import ROOT_DIR
-from app.evaluation.models import EvaluationQuestion, EvaluationSplit
+from app.evaluation.models import AnnotationStatus, EvaluationQuestion, EvaluationSplit
 from app.ingestion.manifest import DEFAULT_MANIFEST_PATH, CorpusManifest, load_corpus_manifest
 
 DEFAULT_EVAL_DIR: Path = ROOT_DIR / "data" / "evaluation"
@@ -52,6 +52,23 @@ def validate_no_family_leakage(records: list[EvaluationQuestion]) -> None:
     leaked = {fid: sp for fid, sp in splits_by_family.items() if len(sp) > 1}
     if leaked:
         raise ValueError(f"Dev/test split leakage across question families: {leaked}")
+
+
+def validate_all_human_approved(
+    records: list[EvaluationQuestion] | tuple[EvaluationQuestion, ...],
+) -> None:
+    """Block unapproved pending annotations from entering final benchmark runs silently."""
+    pending = [
+        rec.question_id
+        for rec in records
+        if rec.annotation_status != AnnotationStatus.HUMAN_APPROVED
+    ]
+    if pending:
+        raise ValueError(
+            "Human annotation approval required: found "
+            f"{len(pending)} non-approved items (e.g. {pending[:3]}). "
+            "Approve all items or pass explicit engineering override (allow_pending_annotations=True)."
+        )
 
 
 def validate_gold_evidence_against_manifest(

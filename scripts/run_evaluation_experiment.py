@@ -40,6 +40,7 @@ from app.evaluation.dataset import (
     DEFAULT_DEV_PATH,
     DEFAULT_TEST_PATH,
     load_evaluation_dataset,
+    validate_all_human_approved,
     validate_gold_evidence_against_manifest,
     validate_no_family_leakage,
 )
@@ -47,6 +48,7 @@ from app.evaluation.hf_llm_client import (
     DEFAULT_HF_MODEL_ID,
     HF_MODEL_LICENSE_INFO,
     HuggingFaceTransformersClient,
+    detect_gpu_profile,
 )
 from app.evaluation.metrics import paired_bootstrap_ci
 from app.evaluation.models import EvaluationQuestion, EvaluationSplit, QuestionRunResult
@@ -381,6 +383,8 @@ def run_dev_calibration(
     llm_client: BaseLLMClient,
     manifest: CorpusManifest,
     dev_questions: list[EvaluationQuestion],
+    resume: bool = True,
+    allow_pending_annotations: bool = False,
 ) -> tuple[CalibrationReport, tuple[int, int]]:
     """Run threshold sweep STRICTLY on DEV questions and derive System C matched budget."""
     results_by_tau: dict[float, list[QuestionRunResult]] = {}
@@ -399,7 +403,8 @@ def run_dev_calibration(
             runner=runner,
             questions=dev_questions,
             split=EvaluationSplit.DEV,
-            resume=True,
+            resume=resume,
+            require_human_approved=not allow_pending_annotations and not executor.is_mocked_dry_run,
             retrieval_top_k=cfg.top_k,
             confidence_threshold=cfg.confidence_threshold,
         )
@@ -410,6 +415,16 @@ def run_dev_calibration(
     report = calibrate_threshold_on_dev(dev_questions, results_by_tau)
     matched_source = results_by_tau.get(report.selected_threshold, best_dev_results)
     matched_k, matched_tokens = BudgetMatchedHybridRAGRunner.compute_matched_budget(matched_source)
+    raw_mean_chunks = (
+        round(sum(r.unique_evidence_chunks for r in matched_source) / len(matched_source), 3)
+        if matched_source
+        else 0.0
+    )
+    raw_mean_tokens = (
+        round(sum(r.retrieved_tokens for r in matched_source) / len(matched_source), 2)
+        if matched_source
+        else 0.0
+    )
 
     out_path = executor.output_dir / "calibration_report.json"
     out_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
@@ -419,6 +434,8 @@ def run_dev_calibration(
             {
                 "derived_on_split": "dev",
                 "selected_threshold": report.selected_threshold,
+                "empirical_dev_mean_chunks": raw_mean_chunks,
+                "empirical_dev_mean_tokens": raw_mean_tokens,
                 "matched_top_k": matched_k,
                 "matched_max_context_tokens": matched_tokens,
             },
@@ -439,6 +456,8 @@ def run_ablation_suite(
     split: EvaluationSplit,
     selected_threshold: float,
     ablation_filter: str = "all",
+    resume: bool = True,
+    allow_pending_annotations: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Run controlled structural ablations of System D cleanly."""
     targets = (
@@ -462,7 +481,8 @@ def run_ablation_suite(
             runner=runner,
             questions=questions,
             split=split,
-            resume=True,
+            resume=resume,
+            require_human_approved=not allow_pending_annotations and not executor.is_mocked_dry_run,
             retrieval_top_k=frozen_cfg.top_k,
             confidence_threshold=selected_threshold,
         )
@@ -483,23 +503,28 @@ def run_systems_comparison(
     matched_tokens: int,
     system_filter: str = "all",
     n_bootstrap: int = 500,
+    resume: bool = True,
+    allow_pending_annotations: bool = False,
 ) -> dict[str, Any]:
     """Run Systems A, B, C, and D cleanly with frozen threshold and matched budget."""
     full_cfg = STANDARD_ABLATIONS["full"].model_copy(
         update={"confidence_threshold": selected_threshold}
     )
+    gen_ver = PROMPT_VERSIONS["generation"]
     runners: dict[str, Any] = {
         "A": VanillaDenseRAGRunner(
             dense_retriever=retriever.dense_retriever,
             llm_client=llm_client,
             manifest=manifest,
             top_k=5,
+            generation_prompt_version=gen_ver,
         ),
         "B": HybridRAGRunner(
             hybrid_retriever=retriever,
             llm_client=llm_client,
             manifest=manifest,
             top_k=5,
+            generation_prompt_version=gen_ver,
         ),
         "C": BudgetMatchedHybridRAGRunner(
             hybrid_retriever=retriever,
@@ -507,12 +532,14 @@ def run_systems_comparison(
             manifest=manifest,
             top_k=matched_k,
             max_context_tokens=matched_tokens,
+            generation_prompt_version=gen_ver,
         ),
         "D": AdaptedReasoningRAGRunner(
             hybrid_retriever=retriever,
             llm_client=llm_client,
             manifest=manifest,
             ablation=full_cfg,
+            generation_prompt_version=gen_ver,
         ),
     }
 
@@ -533,7 +560,8 @@ def run_systems_comparison(
             runner=runner,
             questions=questions,
             split=split,
-            resume=True,
+            resume=resume,
+            require_human_approved=not allow_pending_annotations and not executor.is_mocked_dry_run,
             retrieval_top_k=matched_k if key == "C" else (3 if key == "D" else 5),
             confidence_threshold=selected_threshold,
             budget_config=budget,
@@ -548,14 +576,15 @@ def run_systems_comparison(
             if base_key in manifests:
                 base_name = manifests[base_key].system_name
                 ci_report[f"D_vs_{base_name}"] = {
-                    "answer_correctness": paired_bootstrap_ci(
+                    "lexical_answer_f1": paired_bootstrap_ci(
                         questions,
                         manifests[base_key].results,
                         res_d,
                         metric_group="answer",
-                        metric_name="answer_correctness",
+                        metric_name="lexical_answer_f1",
                         n_bootstrap=n_bootstrap,
                         seed=executor.seed,
+                        cluster_by_family=True,
                     ),
                     "faithfulness": paired_bootstrap_ci(
                         questions,
@@ -583,11 +612,84 @@ def run_systems_comparison(
     return {"metrics": metrics_by_sys, "paired_bootstrap_cis": ci_report}
 
 
+def run_gpu_smoke_stage(
+    *,
+    output_dir: Path,
+    retriever: HybridRetriever,
+    llm_client: BaseLLMClient,
+    manifest: CorpusManifest,
+    dev_questions: list[EvaluationQuestion],
+    smoke_limit: int = 2,
+) -> dict[str, Any]:
+    """Verify real model loading, retrieval, inference, and VRAM without running held-out TEST."""
+    from dataclasses import asdict
+
+    smoke_qs = [q for q in dev_questions if q.split == EvaluationSplit.DEV][: max(1, smoke_limit)]
+    if not smoke_qs:
+        raise ValueError("GPU smoke stage requires at least 1 DEV question.")
+
+    runner = AdaptedReasoningRAGRunner(
+        hybrid_retriever=retriever,
+        llm_client=llm_client,
+        manifest=manifest,
+    )
+    smoke_results: list[dict[str, Any]] = []
+    for q in smoke_qs:
+        res = runner.evaluate_question(q)
+        smoke_results.append(
+            {
+                "question_id": res.question_id,
+                "language": res.language,
+                "scheme_id": res.scheme_id,
+                "retrieved_doc_ids": res.retrieved_doc_ids,
+                "retrieved_pages": res.retrieved_pages,
+                "llm_calls": res.llm_calls,
+                "input_tokens": res.input_tokens,
+                "output_tokens": res.output_tokens,
+                "e2e_latency_ms": res.e2e_latency_ms,
+                "peak_gpu_mb": res.peak_gpu_mb,
+                "response_status": res.response_status,
+                "evidence_sufficiency": res.evidence_sufficiency,
+                "error": res.error,
+            }
+        )
+
+    gpu_info: dict[str, Any]
+    try:
+        gpu_info = asdict(detect_gpu_profile())
+    except ImportError:
+        gpu_info = {"cuda_available": False, "device_name": "unknown"}
+
+    payload = {
+        "stage": "gpu_smoke",
+        "held_out_test_touched": False,
+        "model_name": llm_client.model_name,
+        "gpu_profile": gpu_info,
+        "dense_index_count": retriever.dense_retriever.count(),
+        "bm25_index_count": retriever.sparse_retriever.count(),
+        "smoke_question_count": len(smoke_results),
+        "samples": smoke_results,
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "gpu_smoke_report.json").write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return payload
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Milestone 9A Evaluation Orchestrator")
+    parser = argparse.ArgumentParser(description="Milestone 9A/9B Evaluation Orchestrator")
     parser.add_argument(
         "--stage",
-        choices=["dry_run", "calibrate_dev", "run_baselines", "run_ablations", "run_test", "all"],
+        choices=[
+            "dry_run",
+            "gpu_smoke",
+            "calibrate_dev",
+            "run_baselines",
+            "run_ablations",
+            "run_test",
+            "all",
+        ],
         default="dry_run",
     )
     parser.add_argument("--backend", choices=["mock", "ollama", "hf"], default="mock")
@@ -623,6 +725,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-questions", type=int, default=None)
     parser.add_argument("--bootstrap-samples", type=int, default=500)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-resume", action="store_true", help="Restart checkpoints cleanly")
+    parser.add_argument(
+        "--allow-pending-annotations",
+        action="store_true",
+        help="Explicit opt-in required to run non-dry-run stages on pending_human_review items.",
+    )
     return parser.parse_args(argv)
 
 
@@ -654,9 +762,24 @@ def main(argv: list[str] | None = None) -> int:
     all_qs = [*dev_qs, *test_qs]
     llm_client, model_rev, quant_label = build_llm_client(args, all_qs)
     is_dry_run = args.stage == "dry_run" or args.backend == "mock"
+    if not is_dry_run and args.stage != "gpu_smoke" and not args.allow_pending_annotations:
+        validate_all_human_approved(all_qs)
+
     retriever = (
         build_mock_inmemory_retriever(all_qs, manifest) if is_dry_run else load_real_retriever(args)
     )
+
+    if args.stage == "gpu_smoke":
+        smoke_payload = run_gpu_smoke_stage(
+            output_dir=args.output_dir,
+            retriever=retriever,
+            llm_client=llm_client,
+            manifest=manifest,
+            dev_questions=dev_qs,
+            smoke_limit=args.max_questions or 2,
+        )
+        print(json.dumps(smoke_payload, indent=2, ensure_ascii=False))
+        return 0
 
     executor = ExperimentExecutor(
         output_dir=args.output_dir,
@@ -673,6 +796,7 @@ def main(argv: list[str] | None = None) -> int:
     selected_threshold = 0.6
     matched_k, matched_tokens = 8, 1800
 
+    resume_flag = not args.no_resume
     if args.stage in {"dry_run", "calibrate_dev", "all"}:
         cal_report, (matched_k, matched_tokens) = run_dev_calibration(
             executor=executor,
@@ -680,6 +804,8 @@ def main(argv: list[str] | None = None) -> int:
             llm_client=llm_client,
             manifest=manifest,
             dev_questions=dev_qs,
+            resume=resume_flag,
+            allow_pending_annotations=args.allow_pending_annotations,
         )
         selected_threshold = cal_report.selected_threshold
     elif cal_file.is_file():
@@ -705,6 +831,8 @@ def main(argv: list[str] | None = None) -> int:
             split=ablation_split,
             selected_threshold=selected_threshold,
             ablation_filter=args.ablation,
+            resume=resume_flag,
+            allow_pending_annotations=args.allow_pending_annotations,
         )
 
     if args.stage in {"dry_run", "run_baselines", "run_test", "all"}:
@@ -726,6 +854,8 @@ def main(argv: list[str] | None = None) -> int:
             matched_tokens=matched_tokens,
             system_filter=args.system,
             n_bootstrap=args.bootstrap_samples,
+            resume=resume_flag,
+            allow_pending_annotations=args.allow_pending_annotations,
         )
 
     summary_payload = {
