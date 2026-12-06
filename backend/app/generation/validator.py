@@ -147,9 +147,13 @@ def _extract_numeric_tokens(text: str) -> list[str]:
     return _NUM_RE.findall(cleaned.translate(_DEVANAGARI_DIGITS))
 
 
+def _stem_en(tok: str) -> str:
+    return tok[:5] if len(tok) > 5 else tok[:4]
+
+
 def _content_tokens_en(text: str) -> set[str]:
     tokens = {
-        tok
+        _stem_en(tok)
         for tok in re.findall(r"[a-z]{4,}", text.lower())
         if tok not in _EN_STOPWORDS and not tok.startswith("cit")
     }
@@ -161,6 +165,8 @@ class GroundingValidationResult(BaseModel):
 
     is_valid: bool
     errors: list[str] = Field(default_factory=list)
+    unsupported_assertion_indices: list[int] = Field(default_factory=list)
+    global_grounding_errors: list[str] = Field(default_factory=list)
     validated_citation_ids: list[str] = Field(default_factory=list)
     answer_text: str = ""
     assertions: list[GeneratedAssertion] = Field(default_factory=list)
@@ -189,6 +195,8 @@ class ResponseGroundingValidator:
     ) -> GroundingValidationResult:
         """Validate structured JSON output from the answer generation model."""
         errors: list[str] = []
+        unsupported_indices: list[int] = []
+        global_errors: list[str] = []
 
         try:
             decoded = parse_strict_json(raw_output)
@@ -232,47 +240,63 @@ class ResponseGroundingValidator:
         for match in _ANY_BRACKET_CIT_RE.finditer(answer_text):
             raw_tag = match.group(1).upper()
             if raw_tag not in valid_cit_ids:
-                errors.append(f"Fabricated citation identifier [{raw_tag}] in answer_text.")
+                msg = f"Fabricated citation identifier [{raw_tag}] in answer_text."
+                errors.append(msg)
+                global_errors.append(msg)
             elif raw_tag not in seen_cits:
                 seen_cits.append(raw_tag)
 
         if verified_facts and not seen_cits:
-            errors.append("Generated answer_text must cite at least one [CIT-k] tag inline.")
+            msg = "Generated answer_text must cite at least one [CIT-k] tag inline."
+            errors.append(msg)
+            global_errors.append(msg)
 
         if language == "hinglish" and _DEVANAGARI_SCRIPT_RE.search(answer_text):
-            errors.append("Hinglish response must remain Romanized and avoid Devanagari script.")
+            msg = "Hinglish response must remain Romanized and avoid Devanagari script."
+            errors.append(msg)
+            global_errors.append(msg)
         elif language == "hi" and not _DEVANAGARI_SCRIPT_RE.search(answer_text):
-            errors.append("Hindi response must be written in Devanagari script.")
+            msg = "Hindi response must be written in Devanagari script."
+            errors.append(msg)
+            global_errors.append(msg)
 
         # 2. Verify zero fabricated URLs or unverified PDF filenames
         for url in _URL_RE.findall(answer_text):
             norm_url = url.lower().rstrip("/.,;")
             if norm_url not in allowed_urls:
-                errors.append(f"Unverified URL in answer_text: {url}")
+                msg = f"Unverified URL in answer_text: {url}"
+                errors.append(msg)
+                global_errors.append(msg)
 
         for pdf_name in _PDF_NAME_RE.findall(answer_text):
             if pdf_name.lower() not in allowed_pdfs:
-                errors.append(f"Unverified document reference in answer_text: {pdf_name}")
+                msg = f"Unverified document reference in answer_text: {pdf_name}"
+                errors.append(msg)
+                global_errors.append(msg)
 
         # 3. Validate assertions array: every assertion must have valid citations + support!
         if not payload.assertions and verified_facts:
-            errors.append(
-                "Generated response omitted structured assertions/citations for factual content."
-            )
+            msg = "Generated response omitted structured assertions/citations for factual content."
+            errors.append(msg)
+            global_errors.append(msg)
 
         for idx, assertion in enumerate(payload.assertions):
             stmt = assertion.statement.strip()
+            assertion_failed = False
             if not stmt:
                 errors.append(f"Assertion #{idx} has empty statement.")
+                unsupported_indices.append(idx)
                 continue
             if not assertion.citation_ids:
                 errors.append(f"Assertion #{idx} has no citation_ids: {stmt!r}")
+                unsupported_indices.append(idx)
                 continue
 
             linked_texts: list[str] = []
             for cid in assertion.citation_ids:
                 if cid not in valid_cit_ids:
                     errors.append(f"Assertion #{idx} cites unknown citation ID {cid!r}.")
+                    assertion_failed = True
                     continue
                 if cid not in seen_cits:
                     seen_cits.append(cid)
@@ -281,6 +305,7 @@ class ResponseGroundingValidator:
 
             if not linked_texts:
                 errors.append(f"Assertion #{idx} references citations without verified facts.")
+                unsupported_indices.append(idx)
                 continue
 
             combined_linked = " ".join(linked_texts)
@@ -296,6 +321,7 @@ class ResponseGroundingValidator:
                         f"Assertion #{idx} states ungrounded numeric value {tok!r} "
                         f"absent from cited evidence {assertion.citation_ids}."
                     )
+                    assertion_failed = True
 
             # Enforce lexical grounding against cited evidence for English assertions
             if language == "en":
@@ -307,6 +333,10 @@ class ResponseGroundingValidator:
                         f"Assertion #{idx} lacks lexical support from cited evidence "
                         f"{assertion.citation_ids}: {stmt!r}"
                     )
+                    assertion_failed = True
+
+            if assertion_failed and idx not in unsupported_indices:
+                unsupported_indices.append(idx)
 
         # 4. Also check answer_text numbers globally against combined verified facts + summary
         all_allowed_text = " ".join(f"{f.claim_text} {f.evidence_quote}" for f in verified_facts)
@@ -320,20 +350,26 @@ class ResponseGroundingValidator:
 
         for tok in _extract_numeric_tokens(answer_text):
             if not (_normalize_number_variants(tok) & global_num_variants):
-                errors.append(f"Answer text contains unverified number {tok!r}.")
+                msg = f"Answer text contains unverified number {tok!r}."
+                errors.append(msg)
+                global_errors.append(msg)
 
         # 5. Deterministic Eligibility Outcome Preservation & Non-Official-Approval Check
         if assessment is not None:
             if assessment.outcome == EligibilityOutcome.ELIGIBLE and _NEGATED_ELIGIBLE_RE.search(
                 answer_text
             ):
-                errors.append("Generated text contradicts ELIGIBLE deterministic outcome.")
+                msg = "Generated text contradicts ELIGIBLE deterministic outcome."
+                errors.append(msg)
+                global_errors.append(msg)
             elif (
                 assessment.outcome == EligibilityOutcome.NOT_ELIGIBLE
                 and _AFFIRMATIVE_ELIGIBLE_RE.search(answer_text)
                 and not _NEGATED_ELIGIBLE_RE.search(answer_text)
             ):
-                errors.append("Generated text contradicts NOT_ELIGIBLE deterministic outcome.")
+                msg = "Generated text contradicts NOT_ELIGIBLE deterministic outcome."
+                errors.append(msg)
+                global_errors.append(msg)
             elif assessment.outcome in {
                 EligibilityOutcome.INSUFFICIENT_EVIDENCE,
                 EligibilityOutcome.NEED_MORE_INFORMATION,
@@ -346,21 +382,29 @@ class ResponseGroundingValidator:
                     and "more information" not in answer_text.lower()
                 )
             ):
-                errors.append(
+                msg = (
                     f"Generated text states decisive verdict overriding {assessment.outcome.value}."
                 )
+                errors.append(msg)
+                global_errors.append(msg)
 
         if _OFFICIAL_DECISION_CLAIM_RE.search(answer_text) and "not an official" not in (
             answer_text.lower()
         ):
-            errors.append("Generated text presents output as an official government approval.")
+            msg = "Generated text presents output as an official government approval."
+            errors.append(msg)
+            global_errors.append(msg)
 
         if has_conflict and not (payload.unresolved_note.strip() or unresolved_items):
-            errors.append("Conflict exists without unresolved_note disclosure.")
+            msg = "Conflict exists without unresolved_note disclosure."
+            errors.append(msg)
+            global_errors.append(msg)
 
         return GroundingValidationResult(
             is_valid=len(errors) == 0,
             errors=errors,
+            unsupported_assertion_indices=unsupported_indices,
+            global_grounding_errors=global_errors,
             validated_citation_ids=seen_cits,
             answer_text=answer_text,
             assertions=payload.assertions,

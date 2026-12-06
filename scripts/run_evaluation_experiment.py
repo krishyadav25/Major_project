@@ -35,6 +35,7 @@ from app.evaluation.baselines import (
     HybridRAGRunner,
     VanillaDenseRAGRunner,
 )
+from app.evaluation.cache import CachedLLMClient, ExactRequestInferenceCache
 from app.evaluation.calibration import CalibrationReport, calibrate_threshold_on_dev
 from app.evaluation.dataset import (
     DEFAULT_DEV_PATH,
@@ -654,11 +655,21 @@ def run_gpu_smoke_stage(
                 "scheme_id": res.scheme_id,
                 "retrieved_doc_ids": res.retrieved_doc_ids,
                 "retrieved_pages": res.retrieved_pages,
+                "cited_doc_ids": res.cited_doc_ids,
+                "cited_pages": res.cited_pages,
                 "llm_calls": res.llm_calls,
+                "actual_inference_calls": res.actual_inference_calls,
+                "cache_hits": res.cache_hits,
+                "cache_misses": res.cache_misses,
                 "input_tokens": res.input_tokens,
                 "output_tokens": res.output_tokens,
+                "llm_latency_ms": res.llm_latency_ms,
+                "actual_inference_latency_ms": res.actual_inference_latency_ms,
                 "e2e_latency_ms": res.e2e_latency_ms,
                 "peak_gpu_mb": res.peak_gpu_mb,
+                "generation_path": res.generation_path,
+                "generation_used_fallback": res.generation_used_fallback,
+                "llm_draft_validation_passed": res.llm_draft_validation_passed,
                 "response_status": res.response_status,
                 "evidence_sufficiency": res.evidence_sufficiency,
                 "error": res.error,
@@ -739,11 +750,50 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-resume", action="store_true", help="Restart checkpoints cleanly")
     parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable the persistent split-isolated exact-request deterministic inference cache.",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Optional root directory for split-isolated deterministic inference caches.",
+    )
+    parser.add_argument(
         "--allow-pending-annotations",
         action="store_true",
         help="Explicit opt-in required to run non-dry-run stages on pending_human_review items.",
     )
     return parser.parse_args(argv)
+
+
+def _wrap_split_cached_client(
+    base_client: BaseLLMClient,
+    *,
+    args: argparse.Namespace,
+    split: EvaluationSplit,
+    model_rev: str,
+    quant_label: str,
+) -> BaseLLMClient:
+    """Wrap ``base_client`` in a strict split-isolated deterministic inference cache."""
+    if getattr(args, "no_cache", False):
+        return base_client
+    cache_root = (
+        args.cache_dir if args.cache_dir is not None else (args.output_dir / "inference_cache")
+    )
+    split_cache = ExactRequestInferenceCache(cache_dir=cache_root, split=split)
+    return CachedLLMClient(
+        base_client,
+        cache=split_cache,
+        backend=args.backend,
+        model_revision=model_rev,
+        quantization=quant_label,
+        seed=args.seed,
+        execution_settings={
+            "prompt_versions": dict(PROMPT_VERSIONS),
+        },
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -782,16 +832,38 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.stage == "gpu_smoke":
+        smoke_client = _wrap_split_cached_client(
+            llm_client,
+            args=args,
+            split=EvaluationSplit.DEV,
+            model_rev=model_rev,
+            quant_label=quant_label,
+        )
         smoke_payload = run_gpu_smoke_stage(
             output_dir=args.output_dir,
             retriever=retriever,
-            llm_client=llm_client,
+            llm_client=smoke_client,
             manifest=manifest,
             dev_questions=dev_qs,
             smoke_limit=args.max_questions or 2,
         )
         print(json.dumps(smoke_payload, indent=2, ensure_ascii=False))
         return 0
+
+    dev_client = _wrap_split_cached_client(
+        llm_client,
+        args=args,
+        split=EvaluationSplit.DEV,
+        model_rev=model_rev,
+        quant_label=quant_label,
+    )
+    test_client = _wrap_split_cached_client(
+        llm_client,
+        args=args,
+        split=EvaluationSplit.TEST,
+        model_rev=model_rev,
+        quant_label=quant_label,
+    )
 
     executor = ExperimentExecutor(
         output_dir=args.output_dir,
@@ -813,7 +885,7 @@ def main(argv: list[str] | None = None) -> int:
         cal_report, (matched_k, matched_tokens) = run_dev_calibration(
             executor=executor,
             retriever=retriever,
-            llm_client=llm_client,
+            llm_client=dev_client,
             manifest=manifest,
             dev_questions=dev_qs,
             resume=resume_flag,
@@ -834,10 +906,11 @@ def main(argv: list[str] | None = None) -> int:
             EvaluationSplit.DEV if args.stage == "dry_run" else EvaluationSplit(args.split)
         )
         ablation_qs = dev_qs if ablation_split == EvaluationSplit.DEV else test_qs
+        ablation_client = dev_client if ablation_split == EvaluationSplit.DEV else test_client
         run_ablation_suite(
             executor=executor,
             retriever=retriever,
-            llm_client=llm_client,
+            llm_client=ablation_client,
             manifest=manifest,
             questions=ablation_qs,
             split=ablation_split,
@@ -854,10 +927,11 @@ def main(argv: list[str] | None = None) -> int:
             else EvaluationSplit(args.split)
         )
         eval_qs = test_qs if run_split == EvaluationSplit.TEST else dev_qs
+        eval_client = dev_client if run_split == EvaluationSplit.DEV else test_client
         run_systems_comparison(
             executor=executor,
             retriever=retriever,
-            llm_client=llm_client,
+            llm_client=eval_client,
             manifest=manifest,
             questions=eval_qs,
             split=run_split,
@@ -877,6 +951,17 @@ def main(argv: list[str] | None = None) -> int:
         "is_mocked_dry_run": is_dry_run,
         "selected_threshold": selected_threshold,
         "matched_budget": {"top_k": matched_k, "max_context_tokens": matched_tokens},
+        "cache_enabled": not args.no_cache,
+        "dev_cache_stats": (
+            {"hits": dev_client.hits, "misses": dev_client.misses}
+            if isinstance(dev_client, CachedLLMClient)
+            else None
+        ),
+        "test_cache_stats": (
+            {"hits": test_client.hits, "misses": test_client.misses}
+            if isinstance(test_client, CachedLLMClient)
+            else None
+        ),
         "hf_license_metadata": HF_MODEL_LICENSE_INFO,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)

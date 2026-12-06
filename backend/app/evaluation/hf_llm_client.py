@@ -226,6 +226,11 @@ class HuggingFaceTransformersClient(BaseLLMClient):
         """Configured HuggingFace repository ID or local model identifier."""
         return self._model_name
 
+    def resolve_model_revision(self) -> str:
+        """Ensure model metadata is loaded and return the resolved immutable revision."""
+        self._ensure_loaded()
+        return self.resolved_revision
+
     def _get_torch(self) -> Any:
         if self._torch is None:
             import torch

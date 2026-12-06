@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from app.core.schemes import SUPPORTED_CORPUS_SCHEMES, UNRESOLVED_PMAY_SCHEME
 from app.dialogue.models import AssistantTurnResult
@@ -22,7 +24,12 @@ from app.generation.models import (
     SourceCitation,
     VerifiedFact,
 )
-from app.generation.prompts import DEFAULT_GENERATION_PROMPT_VERSION, render_generation_prompt
+from app.generation.prompts import (
+    DEFAULT_GENERATION_PROMPT_VERSION,
+    get_generation_json_schema,
+    is_information_requirement,
+    render_generation_prompt,
+)
 from app.generation.validator import ResponseGroundingValidator
 from app.ingestion.manifest import (
     DEFAULT_MANIFEST_PATH,
@@ -67,6 +74,41 @@ def _dedup_preserve(items: Sequence[str]) -> list[str]:
             seen.add(clean)
             out.append(clean)
     return out
+
+
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _trim_evidence_snippet(text: str, max_chars: int = 240) -> str:
+    compact = " ".join(text.split()).strip()
+    if len(compact) <= max_chars:
+        return compact
+    clipped = compact[: max_chars - 3].rsplit(" ", 1)[0].rstrip()
+    return f"{clipped}..." if clipped else f"{compact[: max_chars - 3].rstrip()}..."
+
+
+def _format_deterministic_fact_bullet(fact: VerifiedFact, lang: str) -> str:
+    """Format one verified fact directly without repeating imperative requirements."""
+    snippet = _trim_evidence_snippet(fact.evidence_quote)
+    scheme_prefix = f"{fact.scheme_id}: " if fact.scheme_id else ""
+    if is_information_requirement(fact.claim_text):
+        if lang == "hi":
+            return f'- {scheme_prefix}सत्यापित आधिकारिक दस्तावेज़ [{fact.citation_id}] के अनुसार: "{snippet}"'
+        if lang == "hinglish":
+            return (
+                f'- {scheme_prefix}Official document [{fact.citation_id}] ke mutabik: "{snippet}"'
+            )
+        return f'- {scheme_prefix}"{snippet}" [{fact.citation_id}]'
+    if lang == "hi":
+        return f'- {scheme_prefix}सत्यापित तथ्य [{fact.citation_id}]: "{snippet}"'
+    if lang == "hinglish":
+        return f'- {scheme_prefix}{fact.claim_text} [{fact.citation_id}] — "{snippet}"'
+    return f'- {fact.claim_text} [{fact.citation_id}] — "{snippet}"'
 
 
 class GroundedAnswerGenerator:
@@ -398,12 +440,7 @@ class GroundedAnswerGenerator:
                 "hinglish": "Verified official facts:",
                 "en": "Verified official facts:",
             }[lang if lang in {"hi", "hinglish"} else "en"]
-            fact_lines = []
-            for f in facts[:6]:
-                snippet = f.evidence_quote.strip().replace("\n", " ")
-                if len(snippet) > 220:
-                    snippet = snippet[:217].rstrip() + "..."
-                fact_lines.append(f'- {f.claim_text} [{f.citation_id}] — "{snippet}"')
+            fact_lines = [_format_deterministic_fact_bullet(f, lang) for f in facts[:6]]
             parts.append(f"{fact_header}\n" + "\n".join(fact_lines))
         elif not clarification_questions:
             no_ev = {
@@ -498,6 +535,7 @@ class GroundedAnswerGenerator:
                 evidence_sufficiency=EvidenceSufficiencyStatus.NOT_APPLICABLE,
                 warnings=warnings,
                 limitations=["Generic PMAY reference requires rural vs. urban disambiguation."],
+                generation_path="deterministic_short_circuit",
                 prompt_version=self.prompt_version,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 disclaimer=disclaimer,
@@ -525,6 +563,7 @@ class GroundedAnswerGenerator:
                 evidence_sufficiency=EvidenceSufficiencyStatus.NOT_APPLICABLE,
                 warnings=warnings,
                 limitations=[notice],
+                generation_path="deterministic_short_circuit",
                 prompt_version=self.prompt_version,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 disclaimer=disclaimer,
@@ -562,6 +601,7 @@ class GroundedAnswerGenerator:
                 unresolved_items=unresolved,
                 warnings=warnings,
                 limitations=limitations,
+                generation_path="deterministic_short_circuit",
                 prompt_version=self.prompt_version,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 disclaimer=disclaimer,
@@ -595,6 +635,7 @@ class GroundedAnswerGenerator:
                 unresolved_items=unresolved,
                 warnings=warnings,
                 limitations=limitations,
+                generation_path="deterministic_no_evidence",
                 prompt_version=self.prompt_version,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 disclaimer=disclaimer,
@@ -608,6 +649,7 @@ class GroundedAnswerGenerator:
         final_text: str | None = None
         used_citation_ids: list[str] | None = None
 
+        generation_path = "deterministic_fallback"
         if self.llm_client is not None:
             sys_prompt, usr_prompt = render_generation_prompt(
                 question=turn_result.understanding.original_text,
@@ -618,11 +660,20 @@ class GroundedAnswerGenerator:
                 version=self.prompt_version,
             )
             try:
-                gen_res = self.llm_client.generate(
-                    prompt=usr_prompt,
-                    system_prompt=sys_prompt,
-                    json_mode=True,
-                )
+                schema_arg = get_generation_json_schema()
+                if _supports_kwarg(self.llm_client.generate, "json_schema"):
+                    gen_res = self.llm_client.generate(  # type: ignore[call-arg]
+                        prompt=usr_prompt,
+                        system_prompt=sys_prompt,
+                        json_mode=True,
+                        json_schema=schema_arg,
+                    )
+                else:
+                    gen_res = self.llm_client.generate(
+                        prompt=usr_prompt,
+                        system_prompt=sys_prompt,
+                        json_mode=True,
+                    )
                 val_res = self.validator.validate(
                     gen_res.text,
                     language=lang,
@@ -633,13 +684,19 @@ class GroundedAnswerGenerator:
                     has_conflict=has_conflict,
                 )
                 if val_res.is_valid:
+                    generation_path = "llm_grounded"
                     blocks: list[str] = []
                     if ea is not None:
                         blocks.append(self._format_outcome_header(ea, lang))
                     blocks.append(val_res.answer_text)
                     if unresolved:
+                        unres_header = {
+                            "hi": "असत्यापित / अपूर्ण बिंदु एवं सीमाएं:",
+                            "hinglish": "Unresolved points & limitations:",
+                            "en": "Unresolved / Limitations:",
+                        }[lang if lang in {"hi", "hinglish"} else "en"]
                         u_list = "\n".join(f"- {u}" for u in unresolved[:5])
-                        blocks.append(f"Unresolved / Limitations:\n{u_list}")
+                        blocks.append(f"{unres_header}\n{u_list}")
                     elif val_res.unresolved_note:
                         blocks.append(val_res.unresolved_note)
                     blocks.append(disclaimer)
@@ -647,6 +704,7 @@ class GroundedAnswerGenerator:
                     used_citation_ids = val_res.validated_citation_ids
                 else:
                     used_fallback = True
+                    generation_path = "deterministic_fallback"
                     fallback_reason = "; ".join(val_res.errors[:3])
                     warnings.append(
                         "Generated draft failed strict citation/grounding validation; returned deterministic evidence summary."
@@ -659,6 +717,7 @@ class GroundedAnswerGenerator:
             except (OllamaClientError, RuntimeError, ValueError, TypeError) as exc:
                 used_fallback = True
                 technical_failure = True
+                generation_path = "technical_fallback"
                 fallback_reason = type(exc).__name__
                 warnings.append(
                     "Answer generation model unavailable; returned conservative deterministic evidence summary."
@@ -703,6 +762,7 @@ class GroundedAnswerGenerator:
             limitations=_dedup_preserve(limitations),
             used_fallback=used_fallback,
             fallback_reason=fallback_reason,
+            generation_path=generation_path,
             generation_model=model_name,
             prompt_version=self.prompt_version,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 2),

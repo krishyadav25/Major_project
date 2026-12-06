@@ -74,6 +74,9 @@ class EvaluationQuestion(BaseModel):
     gold_evidence_doc_ids: list[str] = Field(default_factory=list)
     gold_evidence_pages: list[int] = Field(default_factory=list)
     gold_evidence_spans: list[str] = Field(default_factory=list)
+    alternative_gold_doc_ids: list[str] = Field(default_factory=list)
+    alternative_gold_pages: list[int] = Field(default_factory=list)
+    alternative_evidence_review_note: str | None = None
     expected_eligibility_outcome: EligibilityOutcome | None = None
     expected_clarification_required: bool = False
     expected_clarification_topics: list[str] = Field(default_factory=list)
@@ -106,14 +109,23 @@ class QuestionRunResult(BaseModel):
     unique_evidence_chunks: int = Field(default=0, ge=0)
 
     llm_calls: int = Field(default=0, ge=0)
+    actual_inference_calls: int = Field(default=0, ge=0)
+    cache_hits: int = Field(default=0, ge=0)
+    cache_misses: int = Field(default=0, ge=0)
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     retrieval_latency_ms: float = Field(default=0.0, ge=0.0)
     llm_latency_ms: float = Field(default=0.0, ge=0.0)
+    actual_inference_latency_ms: float = Field(default=0.0, ge=0.0)
     e2e_latency_ms: float = Field(default=0.0, ge=0.0)
     peak_gpu_mb: float | None = Field(default=None, ge=0.0)
 
     generated_answer: str = ""
+    generation_path: str = ""
+    generation_used_fallback: bool = False
+    generation_fallback_reason: str | None = None
+    generation_model_name: str | None = None
+    llm_draft_validation_passed: bool | None = None
     response_status: str = ""
     evidence_sufficiency: str = ""
     cited_doc_ids: list[str] = Field(default_factory=list)
@@ -164,4 +176,7 @@ class ExperimentRunManifest(BaseModel):
     pending_annotation_count: int = 0
     benchmark_approval_status: str = "pending_human_review"
     config_fingerprint: str = ""
+    cache_namespace: str | None = None
+    cache_hits: int = Field(default=0, ge=0)
+    cache_misses: int = Field(default=0, ge=0)
     results: list[QuestionRunResult] = Field(default_factory=list)

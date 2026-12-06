@@ -14,6 +14,11 @@ from app.evaluation.baselines import (
     MeteredLLMClient,
     VanillaDenseRAGRunner,
 )
+from app.evaluation.cache import (
+    INFERENCE_CACHE_FORMAT_VERSION,
+    CachedLLMClient,
+    ExactRequestInferenceCache,
+)
 from app.evaluation.calibration import (
     CalibrationReport,
     ThresholdSweepPoint,
@@ -72,6 +77,7 @@ __all__ = [
     "DEFAULT_TEST_PATH",
     "DEFAULT_THRESHOLD_CANDIDATES",
     "HF_MODEL_LICENSE_INFO",
+    "INFERENCE_CACHE_FORMAT_VERSION",
     "METRIC_DEFINITIONS",
     "STANDARD_ABLATIONS",
     "VALID_QUANTIZATION_MODES",
@@ -80,10 +86,12 @@ __all__ = [
     "AnnotationStatus",
     "AnswerabilityStatus",
     "BudgetMatchedHybridRAGRunner",
+    "CachedLLMClient",
     "CalibrationReport",
     "EvaluationQuestion",
     "EvaluationRunnerProtocol",
     "EvaluationSplit",
+    "ExactRequestInferenceCache",
     "ExpectedAtomicClaim",
     "ExperimentExecutor",
     "ExperimentRunManifest",

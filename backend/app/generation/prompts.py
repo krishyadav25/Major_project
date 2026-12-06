@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
+from typing import Any
 
 from app.generation.models import VerifiedFact
 from app.reasoning.prompts import PromptTemplate, _sanitize_delimiter
@@ -27,11 +29,12 @@ CRITICAL GROUNDING RULES:
      * "en" -> clear English
      * "hi" -> natural Hindi in Devanagari script (use exact Devanagari prose, cite [CIT-k] inline)
      * "hinglish" -> natural Romanized Hinglish (Hindi in Latin script + English scheme terms; do NOT use Devanagari)
-2. Zero Fabrication & Evidence-Only Synthesis:
+2. Zero Fabrication & Direct Evidence-Only Synthesis:
    - State ONLY facts, rupee amounts, percentages, dates, age limits, URLs, and conditions explicitly \
 present in <<<VERIFIED_FACTS>>> or <<<ELIGIBILITY_STATUS>>>.
    - NEVER invent scheme rules, benefits, applicant attributes, application procedures, or citations.
-   - Preserve exact numerical values, units, and dates (e.g., Rs. 6,000, 8.2%, 70 years, 01.01.2024).
+   - Preserve exact numerical values, units, conditions, and dates (e.g., Rs. 6,000, 8.2%, 70 years, 01.01.2024).
+   - Convert question/topic labels or imperative instructions (e.g., "State the exact...") into direct, natural, factual statements grounded strictly in "Supporting Text"—NEVER repeat an instruction like "State the exact..." as a factual sentence in "answer_text" or "assertions".
 3. Citation Traceability:
    - Every factual assertion in "answer_text" MUST cite at least one [CIT-k] token from <<<VERIFIED_FACTS>>>.
    - Populate "assertions" with EVERY distinct factual claim from "answer_text", each naming its supporting \
@@ -93,15 +96,65 @@ def get_generation_prompt(version: str = DEFAULT_GENERATION_PROMPT_VERSION) -> P
     return GENERATION_PROMPTS[version]
 
 
+_REQUIREMENT_PREFIX_RE = re.compile(
+    r"^(?:state|specify|determine|verify|identify|check|list|explain|clarify|find|"
+    r"calculate|what|how|when|which|where|who|are|is|do|does|can|will|should)\b",
+    re.IGNORECASE,
+)
+
+
+def is_information_requirement(text: str) -> bool:
+    """Return True when ``text`` is an information-seeking prompt/question rather than a verified fact."""
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+    if cleaned.endswith("?"):
+        return True
+    return bool(_REQUIREMENT_PREFIX_RE.match(cleaned))
+
+
+def get_generation_json_schema() -> dict[str, Any]:
+    """Build JSON Schema matching ``_LLMGeneratedPayload`` for structured generation."""
+    return {
+        "type": "object",
+        "properties": {
+            "answer_text": {"type": "string"},
+            "assertions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "statement": {"type": "string"},
+                        "citation_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["statement", "citation_ids"],
+                    "additionalProperties": False,
+                },
+            },
+            "unresolved_note": {"type": "string"},
+        },
+        "required": ["answer_text", "assertions", "unresolved_note"],
+        "additionalProperties": False,
+    }
+
+
 def format_verified_facts_block(facts: Sequence[VerifiedFact]) -> str:
     """Serialize verified evidence and rules into deterministic [CIT-k] reference blocks."""
     if not facts:
         return "(none)"
     lines: list[str] = []
     for fact in facts:
+        label = (
+            "Query Topic (do NOT copy as fact)"
+            if is_information_requirement(fact.claim_text)
+            else "Verified Rule / Fact"
+        )
         lines.append(
             f"[{fact.citation_id}] {fact.source_citation} ({fact.source_kind})\n"
-            f"  Claim/Rule: {fact.claim_text}\n"
+            f"  {label}: {fact.claim_text}\n"
             f"  Supporting Text: {fact.evidence_quote}"
         )
     return "\n".join(lines)

@@ -70,9 +70,13 @@ class MeteredLLMClient(BaseLLMClient):
 
     def reset_counters(self) -> None:
         self.calls = 0
+        self.actual_inference_calls = 0
+        self.cache_hits = 0
+        self.cache_misses = 0
         self.input_tokens = 0
         self.output_tokens = 0
         self.latency_ms = 0.0
+        self.actual_inference_latency_ms = 0.0
         self.peak_gpu_mb: float | None = None
         self.raw_outputs: list[str] = []
 
@@ -98,6 +102,16 @@ class MeteredLLMClient(BaseLLMClient):
         )
         self.calls += 1
         env = res.raw_envelope or {}
+        if "cache_hit" in env:
+            if env.get("cache_hit"):
+                self.cache_hits += 1
+            else:
+                self.cache_misses += 1
+                self.actual_inference_calls += 1
+                self.actual_inference_latency_ms += float(res.latency_ms)
+        else:
+            self.actual_inference_calls += 1
+            self.actual_inference_latency_ms += float(res.latency_ms)
         in_tok = int(
             env.get("prompt_eval_count") or _approx_tokens(f"{system_prompt or ''} {prompt}")
         )
@@ -336,31 +350,63 @@ def _baseline_reasoning_from_chunks(
     )
 
 
+def _aligned_cited_ids_and_pages(
+    citations: Sequence[Any],
+) -> tuple[list[str], list[int]]:
+    """Extract positionally aligned ``(doc_id, page_number)`` lists for metric comparison."""
+    doc_ids: list[str] = []
+    pages: list[int] = []
+    for c in citations:
+        if getattr(c, "doc_id", None) and getattr(c, "page_number", None) is not None:
+            doc_ids.append(str(c.doc_id))
+            pages.append(int(c.page_number))
+    if not doc_ids:
+        doc_ids = [str(c.doc_id) for c in citations if getattr(c, "doc_id", None)]
+    return doc_ids, pages
+
+
 def _evaluate_assertion_stats(
     generator: GroundedAnswerGenerator,
     ans: GeneratedAnswer | None,
-    raw_llm_outputs: Sequence[str],
+    raw_gen_output: str | None,
     turn: AssistantTurnResult,
-) -> tuple[int, int]:
-    """Audit raw LLM output assertions deterministically when answer generation used the LLM."""
-    if ans is None or ans.generation_model is None or not raw_llm_outputs:
-        return 0, 0
+) -> tuple[int, int, bool | None]:
+    """Audit served answer assertion grounding and raw LLM draft validity independently."""
+    if ans is None:
+        return 0, 0, None
+
     facts, cits, unresolved, has_conflict = generator._extract_facts_and_unresolved(turn)
-    last_raw = raw_llm_outputs[-1]
-    val = ResponseGroundingValidator().validate(
-        last_raw,
-        language=turn.understanding.language,
-        verified_facts=facts,
-        citations=cits,
-        assessment=turn.eligibility_assessment,
-        unresolved_items=unresolved,
-        has_conflict=has_conflict,
-    )
-    total_a = len(val.assertions)
-    if total_a == 0:
-        return (1, 1) if not val.is_valid and facts else (0, 0)
-    bad = 0 if val.is_valid else min(total_a, max(1, len(val.errors)))
-    return bad, total_a
+    draft_valid: bool | None = None
+    val = None
+
+    if raw_gen_output is not None:
+        val = ResponseGroundingValidator().validate(
+            raw_gen_output,
+            language=turn.understanding.language,
+            verified_facts=facts,
+            citations=cits,
+            assessment=turn.eligibility_assessment,
+            unresolved_items=unresolved,
+            has_conflict=has_conflict,
+        )
+        draft_valid = bool(val.is_valid)
+    elif ans.generation_path == "technical_fallback":
+        draft_valid = False
+
+    if ans.used_fallback:
+        fact_count = min(6, len(facts)) if facts else 0
+        return 0, fact_count, draft_valid
+
+    if val is not None:
+        total_a = len(val.assertions)
+        if total_a == 0:
+            return (1, 1, draft_valid) if (not val.is_valid and facts) else (0, 0, draft_valid)
+        bad = len(val.unsupported_assertion_indices)
+        if not val.is_valid and bad == 0 and val.global_grounding_errors:
+            bad = 1
+        return bad, total_a, draft_valid
+
+    return 0, 0, draft_valid
 
 
 class _StandardBaselineRunner:
@@ -487,17 +533,24 @@ class _StandardBaselineRunner:
             citations=[c.source_citation for c in chunks],
         )
 
+        pre_gen_count = len(self.metered_llm.raw_outputs)
         try:
             ans = self.generator.generate(turn)
             resp = build_chat_response(turn, ans)
-            bad_a, tot_a = _evaluate_assertion_stats(
-                self.generator, ans, self.metered_llm.raw_outputs, turn
+            raw_gen = (
+                self.metered_llm.raw_outputs[-1]
+                if len(self.metered_llm.raw_outputs) > pre_gen_count
+                else None
+            )
+            bad_a, tot_a, draft_valid = _evaluate_assertion_stats(
+                self.generator, ans, raw_gen, turn
             )
             err = None
         except OllamaClientError as exc:
+            ans = None
             err = str(exc)
             resp = None
-            bad_a, tot_a = 0, 0
+            bad_a, tot_a, draft_valid = 0, 0, False
 
         e2e_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         status_val = resp.response_status.value if resp else ResponseStatus.TECHNICAL_FALLBACK.value
@@ -509,6 +562,9 @@ class _StandardBaselineRunner:
         }
         false_cov = (
             1 if (not question.corpus_answerable and len(chunks) > 0 and not abstained) else 0
+        )
+        cited_docs, cited_pages = (
+            _aligned_cited_ids_and_pages(resp.source_citations) if resp else ([], [])
         )
 
         return QuestionRunResult(
@@ -528,23 +584,30 @@ class _StandardBaselineRunner:
             retrieval_calls=1,
             unique_evidence_chunks=len({c.chunk_id for c in chunks}),
             llm_calls=self.metered_llm.calls,
+            actual_inference_calls=self.metered_llm.actual_inference_calls,
+            cache_hits=self.metered_llm.cache_hits,
+            cache_misses=self.metered_llm.cache_misses,
             input_tokens=self.metered_llm.input_tokens,
             output_tokens=self.metered_llm.output_tokens,
             retrieval_latency_ms=ret_ms,
             llm_latency_ms=round(self.metered_llm.latency_ms, 2),
+            actual_inference_latency_ms=round(self.metered_llm.actual_inference_latency_ms, 2),
             e2e_latency_ms=e2e_ms,
             peak_gpu_mb=self.metered_llm.peak_gpu_mb,
             generated_answer=resp.answer_text if resp else "",
+            generation_path=ans.generation_path if ans else "technical_fallback",
+            generation_used_fallback=ans.used_fallback if ans else True,
+            generation_fallback_reason=ans.fallback_reason if ans else err,
+            generation_model_name=ans.generation_model if ans else None,
+            llm_draft_validation_passed=draft_valid,
             response_status=status_val,
             evidence_sufficiency=(
                 resp.evidence_sufficiency.value
                 if resp
                 else EvidenceSufficiencyStatus.INSUFFICIENT.value
             ),
-            cited_doc_ids=[c.doc_id for c in (resp.source_citations if resp else []) if c.doc_id],
-            cited_pages=[
-                c.page_number for c in (resp.source_citations if resp else []) if c.page_number
-            ],
+            cited_doc_ids=cited_docs,
+            cited_pages=cited_pages,
             cited_labels=[c.citation_label for c in (resp.source_citations if resp else [])],
             predicted_claim_count=1,
             covered_core_claims=1 if chunks else 0,
@@ -758,12 +821,20 @@ class AdaptedReasoningRAGRunner:
         if not self.use_eligibility_engine:
             turn = turn.model_copy(update={"eligibility_assessment": None})
 
+        pre_gen_count = len(self.metered_llm.raw_outputs)
         ans = self.generator.generate(turn)
         resp = build_chat_response(turn, ans)
         e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
         rr = turn.reasoning_result
-        chunks = list(rr.chunk_store.values()) if rr else []
+        chunks = (
+            sorted(
+                rr.chunk_store.values(),
+                key=lambda c: (c.retrieval_round, -c.retrieval_score, c.chunk_id),
+            )
+            if rr
+            else []
+        )
         ret_tokens = sum(_approx_tokens(c.passage_text) for c in chunks)
 
         covered_core = 0
@@ -810,16 +881,31 @@ class AdaptedReasoningRAGRunner:
                         ):
                             rec_r1 += 1
 
-        false_cov = covered_core if not question.corpus_answerable else 0
-        bad_a, tot_a = _evaluate_assertion_stats(
-            self.generator, ans, self.metered_llm.raw_outputs, turn
+        expected_sup_core = sum(
+            1
+            for c in question.expected_claims
+            if c.expected_supported and c.importance == ClaimImportance.CORE
         )
+        if not question.corpus_answerable:
+            false_cov = covered_core
+        elif question.expected_claims and covered_core > expected_sup_core:
+            false_cov = covered_core - expected_sup_core
+        else:
+            false_cov = 0
+
+        raw_gen = (
+            self.metered_llm.raw_outputs[-1]
+            if len(self.metered_llm.raw_outputs) > pre_gen_count
+            else None
+        )
+        bad_a, tot_a, draft_valid = _evaluate_assertion_stats(self.generator, ans, raw_gen, turn)
         abstained = resp.response_status in {
             ResponseStatus.INSUFFICIENT_EVIDENCE,
             ResponseStatus.UNSUPPORTED_SCHEME,
             ResponseStatus.AMBIGUOUS_SCHEME,
             ResponseStatus.CONFLICTING_EVIDENCE,
         }
+        cited_docs, cited_pages = _aligned_cited_ids_and_pages(resp.source_citations)
 
         v_tot = len(rr.verifications) if rr else 0
         v_val = sum(1 for v in (rr.verifications if rr else []) if v.is_valid)
@@ -841,17 +927,26 @@ class AdaptedReasoningRAGRunner:
             retrieval_calls=rr.total_retrieval_calls if rr else 0,
             unique_evidence_chunks=len(chunks),
             llm_calls=self.metered_llm.calls,
+            actual_inference_calls=self.metered_llm.actual_inference_calls,
+            cache_hits=self.metered_llm.cache_hits,
+            cache_misses=self.metered_llm.cache_misses,
             input_tokens=self.metered_llm.input_tokens,
             output_tokens=self.metered_llm.output_tokens,
             retrieval_latency_ms=max(0.0, round(e2e_ms - self.metered_llm.latency_ms, 2)),
             llm_latency_ms=round(self.metered_llm.latency_ms, 2),
+            actual_inference_latency_ms=round(self.metered_llm.actual_inference_latency_ms, 2),
             e2e_latency_ms=e2e_ms,
             peak_gpu_mb=self.metered_llm.peak_gpu_mb,
             generated_answer=resp.answer_text,
+            generation_path=ans.generation_path,
+            generation_used_fallback=ans.used_fallback,
+            generation_fallback_reason=ans.fallback_reason,
+            generation_model_name=ans.generation_model,
+            llm_draft_validation_passed=draft_valid,
             response_status=resp.response_status.value,
             evidence_sufficiency=resp.evidence_sufficiency.value,
-            cited_doc_ids=[c.doc_id for c in resp.source_citations if c.doc_id],
-            cited_pages=[c.page_number for c in resp.source_citations if c.page_number],
+            cited_doc_ids=cited_docs,
+            cited_pages=cited_pages,
             cited_labels=[c.citation_label for c in resp.source_citations],
             predicted_claim_count=pred_claims,
             covered_core_claims=covered_core,

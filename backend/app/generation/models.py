@@ -82,6 +82,7 @@ class GeneratedAnswer(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     used_fallback: bool = False
     fallback_reason: str | None = None
+    generation_path: str = "deterministic"
     generation_model: str | None = None
     prompt_version: str = "v1"
     latency_ms: float = Field(default=0.0, ge=0.0)
