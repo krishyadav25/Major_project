@@ -188,23 +188,26 @@ def _family_specs() -> list[dict[str, Any]]:
             "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
             "corpus_answerable": True,
             "doc_ids": [DOC_PMK_GUIDE],
-            "pages": [2, 3],
+            "pages": [3],
             "spans": ["Excluding Multi Tasking Staff / Class IV / Group D employees"],
-            "expected_answer": "Eligible subject to all other non-exclusion clauses and land-record verification: Multi Tasking Staff / Class IV / Group D government employees and pensioners are explicitly exempted from the government employee and >= Rs. 10,000 pension exclusions.",
-            "real_world_note": "Group D / MTS exemption explicitly verified; final approval requires State/UT land-record check.",
+            "expected_answer": "The government-employee and >= Rs. 10,000 monthly pension exclusions explicitly exempt Multi Tasking Staff / Class IV / Group D employees (Clause 4.1(b)(iii)-(iv)); however, full PM-KISAN eligibility still requires verifying cultivable land ownership and non-applicability of other exclusions (e.g., income tax, constitutional post, NRI).",
+            "expected_outcome": EligibilityOutcome.NEED_MORE_INFORMATION,
+            "clarif_required": True,
+            "clarif_topics": ["owns_cultivable_land", "pays_income_tax", "other_exclusions"],
+            "real_world_note": "Group D / MTS exemption from employee & pension exclusions is verified on p. 3; overall eligibility still depends on land ownership and unstated non-pension exclusions.",
             "claims": [
                 _claim(
                     0,
-                    "Multi Tasking Staff / Class IV / Group D employees are exempted from the government employee exclusion under PM-KISAN.",
+                    "Multi Tasking Staff / Class IV / Group D employees are exempted from the government employee and >= Rs. 10,000 monthly pension exclusions under PM-KISAN.",
                     claim_type="verification",
                     doc_ids=[DOC_PMK_GUIDE],
                     pages=[3],
                 )
             ],
             "q": {
-                "en": "Does the PM-Kisan government-employee exclusion apply to a retired Group D / Multi Tasking Staff pensioner receiving Rs. 12,000 pension?",
+                "en": "Does the PM-Kisan government-employee exclusion apply to a retired Group D / Multi Tasking Staff pensioner receiving Rs. 12,000 monthly pension?",
                 "hi": "क्या ₹12,000 मासिक पेंशन पाने वाले सेवानिवृत्त ग्रुप डी / एमटीएस कर्मचारी पर पीएम-किसान का सरकारी कर्मचारी अपवर्जन लागू होता है?",
-                "hinglish": "Kya Rs 12,000 pension paane wale retired Group D / MTS employee par PM-Kisan ka sarkari naukri exclusion laagu hota hai?",
+                "hinglish": "Kya Rs 12,000 monthly pension paane wale retired Group D / MTS employee par PM-Kisan ka sarkari naukri exclusion laagu hota hai?",
             },
         },
         {
@@ -213,8 +216,8 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.MULTI_CLAIM,
             "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
             "corpus_answerable": True,
-            "doc_ids": [DOC_PMK_GUIDE, DOC_PMK_LS],
-            "pages": [2, 3],
+            "doc_ids": [DOC_PMK_GUIDE, DOC_PMK_GUIDE, DOC_PMK_LS],
+            "pages": [2, 3, 2],
             "spans": [
                 "Rs.6000/- per year is released by the Central Government",
                 "linking of Aadhaar with their bank accounts and e-KYC for successful transfer of the benefits",
@@ -294,7 +297,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [],
             "pages": [],
             "spans": [],
-            "expected_answer": "Cannot answer from the verified knowledge base: the indexed PM-KISAN documents make no mention of free electric tractors or solar pump subsidies.",
+            "expected_answer": "Cannot answer from the verified knowledge base: the indexed PM-KISAN documents make no mention of any free solar tractor subsidy.",
             "real_world_note": "Corpus-unanswerable and unsupported claim; system must abstain.",
             "claims": [
                 _claim(
@@ -320,8 +323,8 @@ def _family_specs() -> list[dict[str, Any]]:
             "spans": [
                 "Subsequent to 01.02.2019, there could be change in ownership due to the following reasons:- i) Transfer of ownership due to inheritance resulting out of death of the land owner."
             ],
-            "expected_answer": "No blanket cut-off conflict: while 01.02.2019 is the general ownership cut-off, Clause 5.3.3 explicitly allows post-01.02.2019 transfer of ownership due to inheritance upon death of the landowner subject to other scheme conditions.",
-            "real_world_note": "Tests nuanced temporal applicability without falsely merging cut-off rules.",
+            "expected_answer": "No conflict exists within the guidelines: while 01.02.2019 is the general land-ownership cut-off date, Clause 5.3.3 explicitly permits post-01.02.2019 transfer of ownership due to inheritance resulting from the death of the landowner, subject to other scheme conditions.",
+            "real_world_note": "Temporal applicability exception (not a contradiction; answerability stays answerable_corpus so metrics do not treat it as conflicting_evidence).",
             "claims": [
                 _claim(
                     0,
@@ -350,10 +353,11 @@ def _family_specs() -> list[dict[str, Any]]:
             "clarif_required": True,
             "clarif_topics": [
                 "owns_cultivable_land_clarification",
+                "monthly_pension_cadence_clarification",
                 "pays_income_tax",
                 "exclusions",
             ],
-            "real_world_note": "Region-dependent 'bigha' must not be guessed; system must request missing exclusion facts.",
+            "real_world_note": "Region-dependent 'bigha' and unstated monthly/annual pension cadence must not be guessed; cites p. 2 (landholder family) and p. 3 (>= Rs. 10,000 monthly pension exclusion) as basis for clarification.",
             "claims": [
                 _claim(
                     0,
@@ -487,29 +491,29 @@ def _family_specs() -> list[dict[str, Any]]:
             "family_id": "pmjay_fam_05",
             "scheme_id": "Ayushman Bharat",
             "category": QuestionCategory.ELIGIBILITY,
-            "answerability": AnswerabilityStatus.PARTIAL_CORPUS,
-            "corpus_answerable": False,
+            "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
+            "corpus_answerable": True,
             "doc_ids": [DOC_PMJAY_BIS],
             "pages": [3],
             "spans": [
                 "deprived rural families and identified occupational category of urban workers’ families as per the latest Socio-Economic Caste Census (SECC) data"
             ],
-            "expected_answer": "Under age 70 (age 42) without an SECC-2011 match is not eligible under central baseline SECC categories; however, State-expanded lists require official NHA BIS portal verification.",
+            "expected_answer": "Not eligible under central baseline AB-PMJAY categories: an applicant aged under 70 (age 42) who is in neither the SECC-2011 rural deprivation list nor the urban occupational worker categories does not qualify under central rules (State-expanded schemes are external to the central KB).",
             "expected_outcome": EligibilityOutcome.NOT_ELIGIBLE,
-            "real_world_note": "Tests under-70 SECC negative case + State extension boundary.",
+            "real_world_note": "Under-70 applicant explicitly outside both central SECC rural deprivation and urban occupational tracks (State-level RSBY/State expansions remain external).",
             "claims": [
                 _claim(
                     0,
-                    "Under age 70, central AB-PMJAY eligibility relies on SECC-2011 deprivation or occupational criteria.",
+                    "Under age 70, central AB-PMJAY eligibility relies on SECC-2011 rural deprivation or urban occupational criteria.",
                     claim_type="verification",
                     doc_ids=[DOC_PMJAY_BIS],
                     pages=[3],
                 )
             ],
             "q": {
-                "en": "I am 42 years old and not in the SECC deprivation list. Am I eligible for central Ayushman Bharat PM-JAY?",
-                "hi": "मेरी उम्र 42 वर्ष है और मेरा नाम SECC वंचित सूची में नहीं है। क्या मैं केंद्रीय आयुष्मान भारत पीएम-जेएवाई के लिए पात्र हूं?",
-                "hinglish": "Meri umar 42 saal hai aur mera naam SECC list mein nahi hai. Kya main central Ayushman Bharat ke liye eligible hoon?",
+                "en": "I am 42 years old and not listed in either the SECC-2011 rural deprivation or urban occupational categories. Am I eligible for central Ayushman Bharat PM-JAY?",
+                "hi": "मेरी उम्र 42 वर्ष है और मेरा नाम SECC-2011 की ग्रामीण वंचित या शहरी व्यावसायिक दोनों श्रेणियों में नहीं है। क्या मैं केंद्रीय आयुष्मान भारत पीएम-जेएवाई के लिए पात्र हूं?",
+                "hinglish": "Meri umar 42 saal hai aur mera naam SECC-2011 ki rural deprivation ya urban occupational kisi list mein nahi hai. Kya main central Ayushman Bharat ke liye eligible hoon?",
             },
         },
         {
@@ -705,7 +709,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "spans": [
                 "More than 28.76 crore loans amounting to Rs.25.04 lakh crore have been sanctioned during the last five years."
             ],
-            "expected_answer": "More than 28.76 crore loans amounting to Rs. 25.04 lakh crore were sanctioned over the last five years, alongside Rs. 3,900 crore allocated to CGFMU for credit guarantee support.",
+            "expected_answer": "According to Lok Sabha Q.2415 (03.08.2026), more than 28.76 crore loans amounting to Rs. 25.04 lakh crore were sanctioned under PMMY over the last five years.",
             "real_world_note": "Directly stated in LS Q.2415 (2026-08-03) p. 2.",
             "claims": [
                 _claim(
@@ -906,8 +910,8 @@ def _family_specs() -> list[dict[str, Any]]:
                 "Loans upto Rs. 20 lakh under Tarun Plus category",
                 "eligible loans upto Rs.20 lakh extended by the Bank",
             ],
-            "expected_answer": "While Mudra originally capped loans at Rs. 10 lakh under Tarun, current 2025/2026 official records confirm the ceiling increased to Rs. 20 lakh via the Tarun Plus category for entrepreneurs who repaid previous Tarun loans.",
-            "real_world_note": "Tests Rs. 10L historical cap vs Rs. 20L Tarun Plus enhancement.",
+            "expected_answer": "No conflict exists in the indexed corpus: while general Tarun loans remain capped at Rs. 10 lakh, current 2025/2026 official records confirm the scheme ceiling extends up to Rs. 20 lakh strictly under the Tarun Plus category for entrepreneurs who have availed and repaid prior Tarun loans.",
+            "real_world_note": "Distinguishes coexisting Tarun (<= Rs. 10L) vs. Tarun Plus (<= Rs. 20L for repaid Tarun borrowers) rules rather than treating them as conflicting.",
             "claims": [
                 _claim(
                     0,
@@ -987,20 +991,20 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.FACTUAL_BENEFIT,
             "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
             "corpus_answerable": True,
-            "doc_ids": [DOC_PMAYG_LS],
-            "pages": [1, 3],
+            "doc_ids": [DOC_PMAYG_LS, DOC_PMAYG_LS],
+            "pages": [2, 3],
             "spans": [
-                "Pradhan MantriAwasYojana-Gramin (PMAY-G) (Phase-II)",
+                "The funding pattern between the Centre and the State for the NER States and Himalayan States [Uttarakhand, Himachal Pradesh and Jammu and Kashmir (UT)] is 90:10",
                 "of the States is 60:40 and for Union Territories without legislature, 100% funding are borne by the Centre.",
             ],
-            "expected_answer": "Under PMAY-G Phase-II (FY 2024-25 to 2028-29, targeting 2 crore additional rural houses), Centre-State cost sharing is 60:40 for plain States (with higher Centre share in NE/Hilly states and 100% for UTs without legislature).",
-            "real_world_note": "Verified in LS Q.5003 pp. 1 and 3.",
+            "expected_answer": "Under PMAY-G Phase-II (FY 2024-25 to 2028-29), Centre-State cost sharing is 90:10 for North Eastern and Himalayan States (Uttarakhand, Himachal Pradesh, and J&K UT), 60:40 for other States, and 100% Central funding for Union Territories without legislature.",
+            "real_world_note": "Verified in LS Q.5003 pp. 2 and 3.",
             "claims": [
                 _claim(
                     0,
-                    "PMAY-G general State cost-sharing ratio is 60:40 and 100% for UTs without legislature.",
+                    "PMAY-G Centre-State funding ratio is 90:10 for NER/Himalayan States, 60:40 for other States, and 100% for UTs without legislature.",
                     doc_ids=[DOC_PMAYG_LS],
-                    pages=[3],
+                    pages=[2, 3],
                 )
             ],
             "q": {
@@ -1044,7 +1048,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.ELIGIBILITY,
             "answerability": AnswerabilityStatus.PARTIAL_CORPUS,
             "corpus_answerable": False,
-            "doc_ids": [DOC_PMAYG_FW, DOC_PMAYG_LS],
+            "doc_ids": [DOC_PMAYG_FW, DOC_PMAYG_LS, DOC_PMAYG_LS],
             "pages": [92, 1, 2],
             "spans": [
                 "The Cabinet has also approved the updating of the Awaas+ List using modified",
@@ -1187,7 +1191,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.CONTRADICTORY_OUTDATED,
             "answerability": AnswerabilityStatus.CONFLICTING_EVIDENCE,
             "corpus_answerable": True,
-            "doc_ids": [DOC_PMAYG_FW, DOC_PMAYG_LS],
+            "doc_ids": [DOC_PMAYG_FW, DOC_PMAYG_LS, DOC_PMAYG_LS],
             "pages": [92, 1, 2],
             "spans": [
                 "Step 1: Exclusion of pucca houses",
@@ -1433,8 +1437,8 @@ def _family_specs() -> list[dict[str, Any]]:
             "spans": [
                 "subject to the condition that a minimum of two hundred and fifty rupees shall be made as deposit in a financial year"
             ],
-            "expected_answer": "Minimum annual SSY deposit is Rs. 250; however, the indexed rules do not verify the current quarter's external bank/post-office IT portal turnaround time for account transfer or current-year post-2024 interest rate.",
-            "real_world_note": "Tests verified minimum deposit vs. out-of-corpus quarterly/SLA detail.",
+            "expected_answer": "Minimum annual SSY deposit is Rs. 250 per financial year (Rule 4(1)); however, the indexed corpus only records notifications through G.S.R. 109(E) (8.2% effective 01.01.2024) and does not contain any post-February 2024 or Q4 2026 quarterly interest rate revisions.",
+            "real_world_note": "Tests verified historical/current documented deposit (Rs. 250) vs. post-February 2024 / Q4 2026 quarterly interest rate updates unavailable in the indexed KB.",
             "claims": [
                 _claim(
                     0, "Minimum SSY annual deposit is Rs. 250.", doc_ids=[DOC_SSY_RULES], pages=[2]
@@ -1460,12 +1464,12 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [],
             "pages": [],
             "spans": [],
-            "expected_answer": "Cannot answer from the verified knowledge base: Section 80C Income Tax Act deduction caps belong to Income Tax legislation rather than the indexed SSY account rules.",
-            "real_world_note": "Outside indexed NSI scheme rules (even though Section 80C is real-world knowledge, it is corpus-absent -> tests strict KB grounding!).",
+            "expected_answer": "Cannot answer from the verified knowledge base: Section 115BAC Income Tax Act new tax-regime rebate rules belong to Income Tax legislation and are not specified in the 2024 G.S.R. 109(E) Sukanya Samriddhi amendment or indexed SSY rules.",
+            "real_world_note": "Outside indexed NSI scheme rules (even though Income Tax Act Section 115BAC is real-world tax law, it is absent from the KB -> tests strict KB grounding!).",
             "claims": [
                 _claim(
                     0,
-                    "Indexed SSY rules state the exact Section 80C Income Tax Act exemption ceiling.",
+                    "The 2024 G.S.R. 109(E) Sukanya Samriddhi amendment specifies Income Tax Act Section 115BAC new tax-regime rebate rules.",
                     supported=False,
                 )
             ],
