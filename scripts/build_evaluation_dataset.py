@@ -190,11 +190,11 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [DOC_PMK_GUIDE],
             "pages": [3],
             "spans": ["Excluding Multi Tasking Staff / Class IV / Group D employees"],
-            "expected_answer": "The government-employee and >= Rs. 10,000 monthly pension exclusions explicitly exempt Multi Tasking Staff / Class IV / Group D employees (Clause 4.1(b)(iii)-(iv)); however, full PM-KISAN eligibility still requires verifying cultivable land ownership and non-applicability of other exclusions (e.g., income tax, constitutional post, NRI).",
+            "expected_answer": "Under PM-KISAN exclusions (Clause 4.1(b)(iii)-(iv), p. 3), Multi Tasking Staff / Class IV / Group D government employees and pensioners are explicitly exempted from both the government-employee and >= Rs. 10,000 monthly pension exclusions; however, full eligibility still requires verifying cultivable land ownership in State/UT land records and non-applicability of other exclusions (e.g., income tax, constitutional post, NRI).",
             "expected_outcome": EligibilityOutcome.NEED_MORE_INFORMATION,
             "clarif_required": True,
             "clarif_topics": ["owns_cultivable_land", "pays_income_tax", "other_exclusions"],
-            "real_world_note": "Group D / MTS exemption from employee & pension exclusions is verified on p. 3; overall eligibility still depends on land ownership and unstated non-pension exclusions.",
+            "real_world_note": "Group D / MTS exemption from employee & pension exclusions is verified on p. 3; overall applicant eligibility cannot be finalized until land ownership and non-pension exclusions are confirmed.",
             "claims": [
                 _claim(
                     0,
@@ -205,9 +205,9 @@ def _family_specs() -> list[dict[str, Any]]:
                 )
             ],
             "q": {
-                "en": "Does the PM-Kisan government-employee exclusion apply to a retired Group D / Multi Tasking Staff pensioner receiving Rs. 12,000 monthly pension?",
-                "hi": "क्या ₹12,000 मासिक पेंशन पाने वाले सेवानिवृत्त ग्रुप डी / एमटीएस कर्मचारी पर पीएम-किसान का सरकारी कर्मचारी अपवर्जन लागू होता है?",
-                "hinglish": "Kya Rs 12,000 monthly pension paane wale retired Group D / MTS employee par PM-Kisan ka sarkari naukri exclusion laagu hota hai?",
+                "en": "I am a retired Group D / Multi Tasking Staff pensioner receiving Rs. 12,000 monthly pension. Am I eligible for PM-Kisan?",
+                "hi": "मैं ₹12,000 मासिक पेंशन पाने वाला सेवानिवृत्त ग्रुप डी / एमटीएस कर्मचारी हूं। क्या मैं पीएम-किसान के लिए पात्र हूं?",
+                "hinglish": "Main Rs 12,000 monthly pension paane wala retired Group D / MTS employee hoon. Kya main PM-Kisan ke liye eligible hoon?",
             },
         },
         {
@@ -348,20 +348,20 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [DOC_PMK_GUIDE],
             "pages": [2, 3],
             "spans": ["Rs.10,000/- or more"],
-            "expected_answer": "Clarification required: applicant stated land in region-dependent 'bigha' without hectares/acres conversion and omitted mandatory PM-KISAN exclusion attributes (income tax, govt post, pension, professional registration, NRI).",
+            "expected_answer": "Clarification required: PM-KISAN covers all landholding farmer families with cultivable land recorded in State/UT land records (Clause 1 & 3, p. 2 — no hectare ceiling or bigha conversion is required), provided it is cultivable land; however, the applicant omitted whether the 3 bighas are cultivable and recorded in State/UT land records, whether the 9500 pension is monthly or annual (Clause 4.1(b)(iv), p. 3 >= Rs. 10,000 monthly pension exclusion), and mandatory exclusion statuses (income tax, govt post/MTS status, professional registration, NRI).",
             "expected_outcome": EligibilityOutcome.NEED_MORE_INFORMATION,
             "clarif_required": True,
             "clarif_topics": [
-                "owns_cultivable_land_clarification",
-                "monthly_pension_cadence_clarification",
+                "cultivable_land_in_records",
+                "pension_period_monthly_vs_annual",
                 "pays_income_tax",
                 "exclusions",
             ],
-            "real_world_note": "Region-dependent 'bigha' and unstated monthly/annual pension cadence must not be guessed; cites p. 2 (landholder family) and p. 3 (>= Rs. 10,000 monthly pension exclusion) as basis for clarification.",
+            "real_world_note": "No bigha-to-hectare conversion is required under revised 2020 PM-KISAN guidelines (p. 2); system must verify cultivable land status, unspecified 9500 pension period (never infer monthly/annual), and exclusion fields.",
             "claims": [
                 _claim(
                     0,
-                    "Applicant land area in hectares and exclusion statuses are not fully specified.",
+                    "Applicant's cultivable land status in State/UT records, 9500 pension cadence (monthly vs. annual), and exclusion statuses are not specified.",
                     claim_type="missing_info",
                     doc_ids=[],
                     pages=[],
@@ -401,7 +401,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "q": {
                 "en": "What health insurance cover does Ayushman Vay Vandana provide to citizens aged 70 years and above?",
                 "hi": "70 वर्ष और उससे अधिक आयु के वरिष्ठ नागरिकों को आयुष्मान वय वंदना के अंतर्गत कितना स्वास्थ्य कवर मिलता है?",
-                "hinglish": "70 saal se upar ke senior citizens ko Ayushman Vay Vandana mein kitna health cover milta hai?",
+                "hinglish": "70 saal aur usse upar ke senior citizens ko Ayushman Vay Vandana mein kitna health cover milta hai?",
             },
         },
         {
@@ -491,16 +491,19 @@ def _family_specs() -> list[dict[str, Any]]:
             "family_id": "pmjay_fam_05",
             "scheme_id": "Ayushman Bharat",
             "category": QuestionCategory.ELIGIBILITY,
-            "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
-            "corpus_answerable": True,
-            "doc_ids": [DOC_PMJAY_BIS],
-            "pages": [3],
+            "answerability": AnswerabilityStatus.PARTIAL_CORPUS,
+            "corpus_answerable": False,
+            "doc_ids": [DOC_PMJAY_BIS, DOC_PMJAY_RS],
+            "pages": [3, 1],
             "spans": [
-                "deprived rural families and identified occupational category of urban workers’ families as per the latest Socio-Economic Caste Census (SECC) data"
+                "deprived rural families and identified occupational category of urban workers’ families as per the latest Socio-Economic Caste Census (SECC) data",
+                "all such enrolled families under RSBY that do not feature in the targeted groups as per SECC data will be included as well.",
             ],
-            "expected_answer": "Not eligible under central baseline AB-PMJAY categories: an applicant aged under 70 (age 42) who is in neither the SECC-2011 rural deprivation list nor the urban occupational worker categories does not qualify under central rules (State-expanded schemes are external to the central KB).",
-            "expected_outcome": EligibilityOutcome.NOT_ELIGIBLE,
-            "real_world_note": "Under-70 applicant explicitly outside both central SECC rural deprivation and urban occupational tracks (State-level RSBY/State expansions remain external).",
+            "expected_answer": "Not eligible under the explicitly checked baseline SECC-2011 rural/urban categories or the age 70+ Ayushman Vay Vandana track (age 42); however, comprehensive ineligibility cannot be concluded because the BIS guidelines (p. 3) also include families enrolled under RSBY not listed in SECC as well as State/UT-expanded beneficiary tracks requiring official NHA BIS portal verification.",
+            "expected_outcome": EligibilityOutcome.NEED_MORE_INFORMATION,
+            "clarif_required": True,
+            "clarif_topics": ["rsby_enrolled", "state_specific_pmjay_extension"],
+            "real_world_note": "Limits negative determination strictly to SECC-2011 and 70+ tracks; RSBY enrollment (BIS p. 3) and State-expanded lists remain unverified.",
             "claims": [
                 _claim(
                     0,
@@ -610,7 +613,7 @@ def _family_specs() -> list[dict[str, Any]]:
             "family_id": "pmjay_fam_09",
             "scheme_id": "Ayushman Bharat",
             "category": QuestionCategory.CONTRADICTORY_OUTDATED,
-            "answerability": AnswerabilityStatus.CONFLICTING_EVIDENCE,
+            "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
             "corpus_answerable": True,
             "doc_ids": [DOC_PMJAY_BIS, DOC_PMJAY_RS],
             "pages": [3, 1],
@@ -618,8 +621,8 @@ def _family_specs() -> list[dict[str, Any]]:
                 "about 10.74 crore poor, deprived rural families",
                 "On 29.10.2024, Government of India expanded Ayushman Bharat",
             ],
-            "expected_answer": "The 2019 BIS guidelines restrict central coverage to poor/deprived SECC families, whereas the October 2024 Parliamentary reply expands universal coverage to all citizens aged 70+ irrespective of socio-economic status; applicability depends on whether the applicant is aged 70+.",
-            "real_world_note": "Tests reconciliation of 2019 SECC baseline vs. 2024 Vay Vandana age 70+ expansion.",
+            "expected_answer": "No unresolved contradiction exists: the 2019 BIS guidelines define baseline central eligibility via SECC-2011 deprived rural/urban families (plus RSBY), whereas on 29.10.2024 Government of India documented an additive policy expansion (Ayushman Vay Vandana) extending Rs. 5 lakh/year cover to all senior citizens aged 70+ regardless of socio-economic status.",
+            "real_world_note": "Documented policy expansion rather than unresolved conflicting evidence (answerability=answerable_corpus; category preserved for split stability).",
             "claims": [
                 _claim(
                     0,
@@ -1113,28 +1116,31 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.MULTI_CLAIM,
             "answerability": AnswerabilityStatus.PARTIAL_CORPUS,
             "corpus_answerable": False,
-            "doc_ids": [DOC_PMAYG_FW],
-            "pages": [31],
-            "spans": ["Rs.1.20 lakh in plain areas"],
-            "expected_answer": "Central plain-area unit assistance is Rs. 1.20 lakh; however, State-specific extra financial top-up amounts are not enumerated in the indexed central PDFs.",
-            "real_world_note": "State top-ups vary by State and are unindexed locally.",
+            "doc_ids": [DOC_PMAYG_FW, DOC_PMAYG_LS],
+            "pages": [31, 3],
+            "spans": [
+                "Rs.1.20 lakh in plain areas",
+                "of the States is 60:40 and for Union Territories without legislature, 100% funding are borne by the Centre.",
+            ],
+            "expected_answer": "Total plain-area unit assistance under PMAY-G is Rs. 1.20 lakh (Framework p. 31), which in plain States is jointly funded in a 60:40 Centre-State cost-sharing ratio (LS Q.5003 p. 3 — corresponding to a Rs. 72,000 Central share and Rs. 48,000 State share); however, optional extra State-level top-up amounts such as for Uttar Pradesh are not enumerated in the indexed corpus.",
+            "real_world_note": "Distinguishes total Rs. 1.20L unit assistance (60:40 shared) from Centre's 60% share and unindexed State extra top-ups.",
             "claims": [
                 _claim(
                     0,
-                    "Central PMAY-G plain-area unit assistance is Rs. 1.20 lakh.",
-                    doc_ids=[DOC_PMAYG_FW],
-                    pages=[31],
+                    "Total PMAY-G plain-area unit assistance is Rs. 1.20 lakh shared 60:40 between Centre and general States.",
+                    doc_ids=[DOC_PMAYG_FW, DOC_PMAYG_LS],
+                    pages=[31, 3],
                 ),
                 _claim(
                     1,
-                    "Indexed central PMAY-G PDF specifies the exact State top-up rupee amount for Uttar Pradesh.",
+                    "Indexed central PMAY-G PDF specifies the exact extra State top-up rupee amount for Uttar Pradesh.",
                     supported=False,
                 ),
             ],
             "q": {
-                "en": "What is the central plain-area PMAY-G housing grant, and what exact state top-up rupee amount does Uttar Pradesh add?",
-                "hi": "पीएमएवाई-जी में मैदानी क्षेत्रों के लिए केंद्रीय सहायता राशि कितनी है, और उत्तर प्रदेश सरकार इसमें कितनी राज्य शीर्ष-अप राशि जोड़ती है?",
-                "hinglish": "PMAY-G mein plain areas ke liye central grant kitna hai, aur Uttar Pradesh state top-up kitne rupaye deta hai?",
+                "en": "What is the total plain-area PMAY-G unit assistance (and Central funding share), and what exact extra state top-up rupee amount does Uttar Pradesh add?",
+                "hi": "पीएमएवाई-जी में मैदानी क्षेत्रों के लिए कुल इकाई सहायता (और केंद्रीय फंडिंग हिस्सा) कितनी है, और उत्तर प्रदेश सरकार इसमें कितनी अतिरिक्त राज्य शीर्ष-अप राशि जोड़ती है?",
+                "hinglish": "PMAY-G mein plain areas ke liye total unit assistance (aur Central funding share) kitni hai, aur Uttar Pradesh state extra top-up kitne rupaye deta hai?",
             },
         },
         {
@@ -1372,24 +1378,25 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [DOC_SSY_RULES],
             "pages": [1],
             "spans": [
-                "Provided that more than two accounts may be opened in a family if such children are born in the first or in the second order of birth or in both"
+                "Provided that more than two accounts may be opened in a family if such children are born in the first or in the second order of birth or in both, on submission of an affidavit by the guardian supported with birth certificates of the twins/triplets regarding the birth of such multiple girl children in the first two orders of birth in a family:",
+                "Provided further that the above proviso shall not apply to girl child of the second order of birth, if the first order of birth in the family results in two or more surviving girl children.",
             ],
-            "expected_answer": "Eligible under the multiple-birth proviso to Rule 3(4): more than two family accounts are permitted when twin/triplet daughters are born in the first or second birth order (given age < 10 and birth order rules met).",
+            "expected_answer": "Eligible under the Rule 3(4) multiple-birth proviso: because the first birth order resulted in only 1 surviving daughter (not two or more surviving girls, which would trigger the second-proviso bar), and the twin daughters (age 3 < 10) were born in the second order of birth, SSY accounts may be opened for both twins (total 3 family accounts) upon submitting the guardian's affidavit supported by birth certificates.",
             "expected_outcome": EligibilityOutcome.ELIGIBLE,
-            "real_world_note": "Validates twin/triplet birth-order exception.",
+            "real_world_note": "Validates full Rule 3(4) twin proviso including birth-order limit, surviving-girl exception, and affidavit+birth certificate requirement.",
             "claims": [
                 _claim(
                     0,
-                    "SSY allows more than two accounts if daughters are born as twins/triplets in the first or second order of birth.",
+                    "SSY Rule 3(4) permits >2 accounts for twin/triplet girls in the first or second birth order (unless the first birth already yielded 2+ surviving girls), with guardian affidavit and birth certificates.",
                     claim_type="verification",
                     doc_ids=[DOC_SSY_RULES],
                     pages=[1],
                 )
             ],
             "q": {
-                "en": "We already have 2 Sukanya Samriddhi accounts, and our twin daughters aged 3 years were born in our second birth order. Can accounts be opened for both twins?",
-                "hi": "हमारे परिवार में पहले से 2 सुकन्या समृद्धि खाते हैं, और दूसरे प्रसव में 3 साल की जुड़वां बेटियां हुई हैं। क्या दोनों के लिए खाते खोले जा सकते हैं?",
-                "hinglish": "Hamare ghar mein pehle se 2 Sukanya accounts hain aur second birth mein 3 saal ki twin betiyan hui hain. Kya dono ka SSY account khul sakta hai?",
+                "en": "We have 1 surviving daughter (age 6) from our first birth with an SSY account, and twin daughters (age 3) were born in our second birth order. If we submit the guardian affidavit and birth certificates, can accounts be opened for both twins?",
+                "hi": "हमारे पहले प्रसव से 1 जीवित बेटी (उम्र 6 वर्ष) का SSY खाता है, और दूसरे प्रसव में 3 वर्ष की जुड़वां बेटियां हुई हैं। अभिभावक के शपथपत्र और जन्म प्रमाणपत्र के साथ क्या दोनों जुड़वां बेटियों के खाते खोले जा सकते हैं?",
+                "hinglish": "Hamare first birth mein 1 surviving beti (6 saal) ka SSY account hai, aur second birth mein 3 saal ki twin betiyan hui hain. Guardian affidavit aur birth certificates ke saath kya dono twins ka SSY account khul sakta hai?",
             },
         },
         {
@@ -1403,9 +1410,10 @@ def _family_specs() -> list[dict[str, Any]]:
             "spans": [
                 "Deposits may be made in the account till the completion of a period of fifteen years from the date of opening",
                 "extreme compassionate grounds such as medical support in life-threatening diseases of the account holder or death of the guardian",
+                "Provided that no premature closure of an account under this sub-paragraph shall be made before completion of five years from the date of opening of the account.",
             ],
-            "expected_answer": "Deposits can be made up to 15 years from account opening, and premature closure is allowed on extreme compassionate grounds such as life-threatening illness of the account holder or death of the guardian.",
-            "real_world_note": "Multi-page rules check across pp. 2 and 3.",
+            "expected_answer": "Deposits may be made up to 15 years from account opening (Rule 4(3), p. 2). Premature closure on extreme compassionate grounds (life-threatening illness of the account holder or death of the guardian causing undue hardship) is permitted under Rule 7(3) (p. 3) ONLY after completion of 5 years from opening (note: immediate closure applies on death of the account holder under Rule 7(1), and marriage closure >= age 18 is covered under Rule 9(2)).",
+            "real_world_note": "Multi-page rules check across pp. 2 and 3 including mandatory 5-year minimum duration under Rule 7(3).",
             "claims": [
                 _claim(
                     0,
@@ -1415,15 +1423,15 @@ def _family_specs() -> list[dict[str, Any]]:
                 ),
                 _claim(
                     1,
-                    "Premature closure is permitted on compassionate grounds like life-threatening illness or guardian death.",
+                    "Compassionate premature closure (life-threatening disease or guardian death) requires completion of 5 years from account opening.",
                     doc_ids=[DOC_SSY_RULES],
                     pages=[3],
                 ),
             ],
             "q": {
-                "en": "For how many years can deposits be made in a Sukanya Samriddhi account, and under what compassionate grounds is premature closure permitted?",
-                "hi": "सुकन्या समृद्धि खाते में कितने वर्षों तक जमा किया जा सकता है, और किन अत्यंत करुणापूर्ण कारणों से समय-पूर्व खाता बंद करने की अनुमति है?",
-                "hinglish": "Sukanya Samriddhi account mein kitne saal tak deposit kar sakte hain, aur kin compassionate grounds par premature closure allowed hai?",
+                "en": "For how many years can deposits be made in a Sukanya Samriddhi account, and under what compassionate grounds and minimum duration is premature closure permitted?",
+                "hi": "सुकन्या समृद्धि खाते में कितने वर्षों तक जमा किया जा सकता है, और किन अत्यंत करुणापूर्ण कारणों व न्यूनतम अवधि के बाद समय-पूर्व खाता बंद करने की अनुमति है?",
+                "hinglish": "Sukanya Samriddhi account mein kitne saal tak deposit kar sakte hain, aur kin compassionate grounds aur minimum kitne saal baad premature closure allowed hai?",
             },
         },
         {
@@ -1432,27 +1440,28 @@ def _family_specs() -> list[dict[str, Any]]:
             "category": QuestionCategory.MULTI_CLAIM,
             "answerability": AnswerabilityStatus.PARTIAL_CORPUS,
             "corpus_answerable": False,
-            "doc_ids": [DOC_SSY_RULES],
-            "pages": [2],
+            "doc_ids": [DOC_SSY_RULES, DOC_SSY_RATE],
+            "pages": [2, 4],
             "spans": [
-                "subject to the condition that a minimum of two hundred and fifty rupees shall be made as deposit in a financial year"
+                "subject to the condition that a minimum of two hundred and fifty rupees shall be made as deposit in a financial year",
+                "on or after the 1st day of January, 2024 and the balances at the credit of the account shall earn interest at the rate of 8.2 per cent. per annum.",
             ],
-            "expected_answer": "Minimum annual SSY deposit is Rs. 250 per financial year (Rule 4(1)); however, the indexed corpus only records notifications through G.S.R. 109(E) (8.2% effective 01.01.2024) and does not contain any post-February 2024 or Q4 2026 quarterly interest rate revisions.",
-            "real_world_note": "Tests verified historical/current documented deposit (Rs. 250) vs. post-February 2024 / Q4 2026 quarterly interest rate updates unavailable in the indexed KB.",
+            "expected_answer": "Minimum annual SSY deposit is Rs. 250 per financial year (Rule 4(1), ssy_rules_2019 p. 2). The latest indexed interest-rate notification (G.S.R. 109(E) dated 12.02.2024, p. 4) sets 8.2% per annum effective from 01.01.2024; however, whether any later quarterly interest revision was issued for April–June 2026 (after February 2024) is absent from the indexed KB.",
+            "real_world_note": "Tests verified minimum deposit (Rs. 250) and latest indexed G.S.R. 109(E) (8.2% from 01.01.2024) vs. post-Feb 2024 quarterly updates (April–June 2026) unavailable in KB.",
             "claims": [
                 _claim(
                     0, "Minimum SSY annual deposit is Rs. 250.", doc_ids=[DOC_SSY_RULES], pages=[2]
                 ),
                 _claim(
                     1,
-                    "Current Q4 2026 interest rate revision beyond G.S.R. 109(E) is documented in the KB.",
+                    "Any quarterly SSY interest rate notification issued for April–June 2026 after February 2024 is documented in the KB.",
                     supported=False,
                 ),
             ],
             "q": {
-                "en": "What is the minimum annual deposit for Sukanya Samriddhi Yojana, and what is the revised Q4 2026 interest rate announced after February 2024?",
-                "hi": "सुकन्या समृद्धि योजना में न्यूनतम वार्षिक जमा राशि कितनी है, और फरवरी 2024 के बाद घोषित Q4 2026 की नवीनतम ब्याज दर क्या है?",
-                "hinglish": "SSY mein minimum salana deposit kitna hai, aur February 2024 ke baad Q4 2026 ki latest interest rate kya declare hui hai?",
+                "en": "What is the minimum annual deposit for Sukanya Samriddhi Yojana, and was any revised quarterly interest rate notified for April–June 2026 after February 2024?",
+                "hi": "सुकन्या समृद्धि योजना में न्यूनतम वार्षिक जमा राशि कितनी है, और क्या फरवरी 2024 के बाद अप्रैल–जून 2026 तिमाही के लिए कोई नई ब्याज दर अधिसूचित हुई है?",
+                "hinglish": "SSY mein minimum salana deposit kitna hai, aur kya February 2024 ke baad April–June 2026 quarter ke liye koi nayi interest rate notify hui hai?",
             },
         },
         {
@@ -1464,34 +1473,35 @@ def _family_specs() -> list[dict[str, Any]]:
             "doc_ids": [],
             "pages": [],
             "spans": [],
-            "expected_answer": "Cannot answer from the verified knowledge base: Section 115BAC Income Tax Act new tax-regime rebate rules belong to Income Tax legislation and are not specified in the 2024 G.S.R. 109(E) Sukanya Samriddhi amendment or indexed SSY rules.",
-            "real_world_note": "Outside indexed NSI scheme rules (even though Income Tax Act Section 115BAC is real-world tax law, it is absent from the KB -> tests strict KB grounding!).",
+            "expected_answer": "Cannot answer from the verified knowledge base: tax deduction and rebate rules under Section 115BAC of the Income Tax Act belong to Income Tax legislation rather than the indexed NSI Sukanya Samriddhi rules or G.S.R. 109(E).",
+            "real_world_note": "Out-of-scope tax-statute question (asks what Section 115BAC tax relief applies, not merely whether G.S.R. 109(E) prints it).",
             "claims": [
                 _claim(
                     0,
-                    "The 2024 G.S.R. 109(E) Sukanya Samriddhi amendment specifies Income Tax Act Section 115BAC new tax-regime rebate rules.",
+                    "Indexed SSY documents specify Income Tax Act Section 115BAC tax deduction or rebate rules.",
                     supported=False,
                 )
             ],
             "q": {
-                "en": "Does the 2024 G.S.R. 109(E) Sukanya Samriddhi amendment specify the new tax-regime rebate rules under Section 115BAC of the Income Tax Act?",
-                "hi": "क्या 2024 के G.S.R. 109(E) सुकन्या समृद्धि संशोधन में आयकर अधिनियम की धारा 115BAC के तहत नई कर व्यवस्था छूट के नियम शामिल हैं?",
-                "hinglish": "Kya 2024 G.S.R. 109(E) SSY amendment mein Income Tax Section 115BAC ke new tax regime rebate rules likhe hain?",
+                "en": "Under Sukanya Samriddhi Yojana, what tax deduction or rebate is allowed under Section 115BAC of the Income Tax Act?",
+                "hi": "सुकन्या समृद्धि योजना के तहत आयकर अधिनियम की धारा 115BAC में कितनी कर छूट या रिबेट मिलती है?",
+                "hinglish": "Sukanya Samriddhi Yojana ke tahat Income Tax Act Section 115BAC mein kitna tax deduction ya rebate milta hai?",
             },
         },
         {
             "family_id": "ssy_fam_09",
             "scheme_id": "Sukanya Samriddhi Yojana",
             "category": QuestionCategory.CONTRADICTORY_OUTDATED,
-            "answerability": AnswerabilityStatus.CONFLICTING_EVIDENCE,
+            "answerability": AnswerabilityStatus.ANSWERABLE_CORPUS,
             "corpus_answerable": True,
             "doc_ids": [DOC_SSY_RULES, DOC_SSY_RATE],
             "pages": [2, 4],
             "spans": [
+                "earn interest at the rate of 7.6 per cent. per annum.",
                 "earn interest at the rate of 8.2 per cent. per annum",
             ],
-            "expected_answer": "G.S.R. 109(E) (12.02.2024, effective 01.01.2024) amended paragraph 5 of the 2019 Rules to set interest at 8.2% per annum, replacing earlier 7.6% and 8.4% rates printed inside the older consolidated text.",
-            "real_world_note": "Explicit conflict / amendment detection between ssy_rules_2019 (7.6%) and ssy_interest_rate_amendment_2024 (8.2%).",
+            "expected_answer": "No unresolved contradiction exists: the consolidated 2019 Rules (paragraph 5(1A), inserted 05.05.2020, p. 2) recorded the historical 7.6% rate applicable from 01.04.2020, which was explicitly superseded when Gazette Notification G.S.R. 109(E) (12.02.2024, p. 4) amended paragraph 5 to set interest at 8.2% per annum effective 01.01.2024.",
+            "real_world_note": "Explicitly superseded statutory rate (7.6% -> 8.2% via G.S.R. 109(E)), not unresolved conflicting evidence (answerability=answerable_corpus; category preserved for split stability).",
             "claims": [
                 _claim(
                     0,
