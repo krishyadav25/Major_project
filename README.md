@@ -163,6 +163,28 @@ npm test
 npm run build
 ```
 
+### 10. Research Evaluation Suite & Kaggle GPU Benchmark (Milestone 9A)
+
+The evaluation dataset (`150` trilingual questions across `50` concept families, split leakage-free into `45` DEV / `105` TEST) lives under `data/evaluation/`.
+
+```powershell
+# Verify dataset splits & gold spans against data/corpus_manifest.json (and local data/raw PDFs)
+python scripts/build_evaluation_dataset.py
+
+# Run 100% offline mocked pipeline validation & generate SVG/CSV dry-run artifacts
+python scripts/run_evaluation_experiment.py --stage dry_run --backend mock --output-dir data/processed/eval_dry_run
+python scripts/generate_evaluation_charts.py --input-dir data/processed/eval_dry_run --output-dir data/processed/eval_dry_run/charts
+
+# Kaggle GPU evaluation (T4 4-bit NF4 auto-selected; L4/A100 BF16/FP16)
+# Open notebooks/kaggle_gpu_evaluation.ipynb on Kaggle GPU accelerator, OR run staged CLI:
+python scripts/run_evaluation_experiment.py --stage calibrate_dev --backend hf --quantization auto --embedding-device cuda --output-dir /kaggle/working/eval_results
+python scripts/run_evaluation_experiment.py --stage run_ablations --split dev --backend hf --quantization auto --embedding-device cuda --output-dir /kaggle/working/eval_results
+python scripts/run_evaluation_experiment.py --stage run_test --backend hf --quantization auto --embedding-device cuda --output-dir /kaggle/working/eval_results
+python scripts/generate_evaluation_charts.py --input-dir /kaggle/working/eval_results --output-dir /kaggle/working/eval_results/charts
+```
+
+> **Note:** All `150` gold dataset annotations currently hold `"pending_human_review"` status, and offline dry-run artifacts are labeled explicitly as `SYNTHETIC ENGINEERING VALIDATION`. See [docs/milestone_9_evaluation_protocol.md](docs/milestone_9_evaluation_protocol.md) for hypotheses, formal metric specs, Kaggle reproducibility steps, and known limitations.
+
 ## PDF Ingestion Pipeline
 
 The ingestion pipeline converts government scheme PDFs into indexed, searchable text chunks. It runs in three stages:

@@ -57,16 +57,16 @@ _AGE_SELF_RE = re.compile(
 
 _PENSION_RE = re.compile(
     r"(?:monthly\s+)?(?:pension|पेंशन)[^.?!\n]{0,25}?"
-    r"(?:₹|rs\.?|inr|रुपये)?\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|करोड़|लाख)?",
+    r"(?:₹|rs\.?|inr|रुपये)?\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|करोड़|लाख)?",
     re.IGNORECASE,
 )
 
 _INCOME_RE = re.compile(
     r"(?:(?:income|salary|earn(?:ing|s)?|aay|kamai|kamata|kamati|आय|कमाई)\s*"
     r"(?:is|hai|of|:|=|करिब|करीब|लगभग)?\s*)?"
-    r"(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|crore|cr|thousand|k|लाख|हजार)?|"
+    r"(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr|thousand|k|लाख|हजार)?|"
     r"(?:income|salary|earn(?:ing|s)?|aay|kamai|आय)\s*(?:is|hai|of|:|=)?\s*"
-    r"([\d,]+(?:\.\d+)?)\s*(lakh|lac|crore|cr|thousand|k|लाख|हजार|rupees|rs)?",
+    r"(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|crore|cr|thousand|k|लाख|हजार|rupees|rs)?",
     re.IGNORECASE,
 )
 
@@ -87,11 +87,11 @@ _LAND_RE = re.compile(
 )
 
 _DEPOSIT_RE = re.compile(
-    r"(?:deposit|jama|जमा)[^.?!\n]{0,25}?(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|लाख)?",
+    r"(?:deposit|jama|जमा)[^.?!\n]{0,25}?(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|लाख)?",
     re.IGNORECASE,
 )
 _LOAN_RE = re.compile(
-    r"(?:loan|karz|mudra|ऋण|लोन)[^.?!\n]{0,30}?(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(lakh|lac|लाख|crore)?",
+    r"(?:loan|karz|mudra|ऋण|लोन)[^.?!\n]{0,30}?(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(lakh|lac|लाख|crore)?",
     re.IGNORECASE,
 )
 _SSY_ACCOUNTS_RE = re.compile(

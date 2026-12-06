@@ -1,0 +1,113 @@
+"""Research evaluation infrastructure for Adapted Reasoning RAG (Milestone 9A)."""
+
+from app.evaluation.ablations import (
+    DEFAULT_THRESHOLD_CANDIDATES,
+    STANDARD_ABLATIONS,
+    AblationConfig,
+    build_threshold_ablation_configs,
+    get_all_ablation_configs,
+)
+from app.evaluation.baselines import (
+    AdaptedReasoningRAGRunner,
+    BudgetMatchedHybridRAGRunner,
+    HybridRAGRunner,
+    MeteredLLMClient,
+    VanillaDenseRAGRunner,
+)
+from app.evaluation.calibration import (
+    CalibrationReport,
+    ThresholdSweepPoint,
+    calibrate_threshold_on_dev,
+)
+from app.evaluation.dataset import (
+    DEFAULT_DATASET_PATH,
+    DEFAULT_DEV_PATH,
+    DEFAULT_EVAL_DIR,
+    DEFAULT_TEST_PATH,
+    assign_deterministic_family_split,
+    dataset_summary,
+    load_evaluation_dataset,
+    save_evaluation_dataset,
+    validate_gold_evidence_against_manifest,
+    validate_no_family_leakage,
+)
+from app.evaluation.hf_llm_client import (
+    DEFAULT_HF_MODEL_ID,
+    HF_MODEL_LICENSE_INFO,
+    VALID_QUANTIZATION_MODES,
+    GPUProfile,
+    HuggingFaceTransformersClient,
+    detect_gpu_profile,
+)
+from app.evaluation.metrics import (
+    METRIC_DEFINITIONS,
+    MetricSpec,
+    compute_all_metrics,
+    compute_stratified_metrics,
+    paired_bootstrap_ci,
+)
+from app.evaluation.models import (
+    AnnotationStatus,
+    AnswerabilityStatus,
+    EvaluationQuestion,
+    EvaluationSplit,
+    ExpectedAtomicClaim,
+    ExperimentRunManifest,
+    QuestionCategory,
+    QuestionRunResult,
+)
+from app.evaluation.runner import (
+    EvaluationRunnerProtocol,
+    ExperimentExecutor,
+    export_results_csv,
+    load_checkpoint_results,
+)
+
+__all__ = [
+    "DEFAULT_DATASET_PATH",
+    "DEFAULT_DEV_PATH",
+    "DEFAULT_EVAL_DIR",
+    "DEFAULT_HF_MODEL_ID",
+    "DEFAULT_TEST_PATH",
+    "DEFAULT_THRESHOLD_CANDIDATES",
+    "HF_MODEL_LICENSE_INFO",
+    "METRIC_DEFINITIONS",
+    "STANDARD_ABLATIONS",
+    "VALID_QUANTIZATION_MODES",
+    "AblationConfig",
+    "AdaptedReasoningRAGRunner",
+    "AnnotationStatus",
+    "AnswerabilityStatus",
+    "BudgetMatchedHybridRAGRunner",
+    "CalibrationReport",
+    "EvaluationQuestion",
+    "EvaluationRunnerProtocol",
+    "EvaluationSplit",
+    "ExpectedAtomicClaim",
+    "ExperimentExecutor",
+    "ExperimentRunManifest",
+    "GPUProfile",
+    "HuggingFaceTransformersClient",
+    "HybridRAGRunner",
+    "MeteredLLMClient",
+    "MetricSpec",
+    "QuestionCategory",
+    "QuestionRunResult",
+    "ThresholdSweepPoint",
+    "VanillaDenseRAGRunner",
+    "assign_deterministic_family_split",
+    "build_threshold_ablation_configs",
+    "calibrate_threshold_on_dev",
+    "compute_all_metrics",
+    "compute_stratified_metrics",
+    "dataset_summary",
+    "detect_gpu_profile",
+    "export_results_csv",
+    "get_all_ablation_configs",
+    "load_checkpoint_results",
+    "load_evaluation_dataset",
+    "paired_bootstrap_ci",
+    "save_evaluation_dataset",
+    "validate_gold_evidence_against_manifest",
+    "validate_no_family_leakage",
+]

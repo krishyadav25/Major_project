@@ -157,3 +157,16 @@ def test_profile_distinguishes_zero_and_false_and_ignores_sensitive_ids() -> Non
     safe = p_priv.to_safe_log_summary()
     assert "1234" not in str(safe)
     assert ResidenceType.UNKNOWN.value == safe["residence_type"]
+
+
+def test_profile_extractor_handles_punctuation_after_financial_keywords() -> None:
+    """Comma/punctuation immediately following financial keywords must not fail numeric scaling."""
+    for text in (
+        "Under Mudra loan, what is the collateral requirement?",
+        "Sukanya deposit, income, and pension, what are the rules?",
+        "मुद्रा ऋण, क्या बिना गारंटी लोन मिलता है?",
+    ):
+        prof, _, _ = extract_applicant_profile(text)
+        assert prof.loan_amount_inr is None
+        assert prof.deposit_amount_fy_inr is None
+        assert prof.monthly_pension_inr is None
