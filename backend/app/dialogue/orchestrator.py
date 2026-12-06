@@ -65,10 +65,28 @@ class ConversationOrchestrator:
             and SCHEME_DEFINITIONS[active_scheme].corpus_supported
         )
 
-        # Invoke ReasoningPipeline only for supported, unambiguous schemes when configured.
+        # Run fast deterministic pre-evaluation so missing-info clarification turns
+        # do not trigger unnecessary ReasoningPipeline LLM calls.
+        assessment: EligibilityAssessment | None = None
+        if effective_intent == QueryIntent.ELIGIBILITY and (
+            is_supported_scheme or is_pmay_ambiguous or bool(active_scheme)
+        ):
+            assessment = self.eligibility_engine.evaluate(
+                scheme_name=active_scheme,
+                profile=state.applicant_profile,
+                reasoning_result=None,
+            )
+
+        skip_reasoning_for_clarification = (
+            assessment is not None
+            and assessment.outcome == EligibilityOutcome.NEED_MORE_INFORMATION
+        )
+
+        # Invoke ReasoningPipeline only for supported, unambiguous schemes when needed.
         reasoning_result: ReasoningResult | None = None
         if (
             run_reasoning
+            and not skip_reasoning_for_clarification
             and self.reasoning_pipeline is not None
             and is_supported_scheme
             and not is_pmay_ambiguous
@@ -84,11 +102,11 @@ class ConversationOrchestrator:
                 scheme_hint=active_scheme,
             )
 
-        # Deterministic Eligibility Engine runs when intent is eligibility and scheme is unambiguous/supported
-        # (or still returns clean generic-PMAY / unsupported structured status).
-        assessment: EligibilityAssessment | None = None
-        if effective_intent == QueryIntent.ELIGIBILITY and (
-            is_supported_scheme or is_pmay_ambiguous or bool(active_scheme)
+        # Re-evaluate deterministically with documentary ReasoningResult when executed.
+        if (
+            reasoning_result is not None
+            and effective_intent == QueryIntent.ELIGIBILITY
+            and (is_supported_scheme or is_pmay_ambiguous or bool(active_scheme))
         ):
             assessment = self.eligibility_engine.evaluate(
                 scheme_name=active_scheme,

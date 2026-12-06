@@ -97,38 +97,42 @@ Copy-Item .env.example .env
 # Edit .env with your local settings (e.g., host, port, Ollama URL)
 ```
 
-### 5. Run the FastAPI Backend Server
+### 5. Build Knowledge Base Prerequisites & Run Ollama
+Ensure local Ollama has `qwen2.5:3b-instruct` pulled and the official knowledge base indexes exist under `data/processed/`:
 ```powershell
-# Option A: Run directly with Uvicorn (with live reload)
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+ollama pull qwen2.5:3b-instruct
+python scripts/build_knowledge_base.py --stage all
+```
 
-# Option B: Run via Python module
+### 6. Run the FastAPI Backend Server (Localhost Default)
+```powershell
+# Run bound cleanly to localhost for local development
+$env:PYTHONPATH = "backend"
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# Or run directly via Python module (binds 127.0.0.1 in development mode)
 python -m app.main
 ```
 
 The API will be available at:
-- **Base URL:** http://localhost:8000
-- **Health Check:** http://localhost:8000/health
+- **Base URL:** http://127.0.0.1:8000
+- **Root Liveness Check:** http://127.0.0.1:8000/health
+- **Versioned API Prefix:** http://127.0.0.1:8000/api/v1
 
-### 6. Interactive API Documentation (Swagger / OpenAPI)
+### 7. Interactive API Documentation (Swagger / OpenAPI)
 Once the server is running, open your browser:
-- **Swagger UI:** http://localhost:8000/docs
-- **ReDoc UI:** http://localhost:8000/redoc
-- **OpenAPI JSON:** http://localhost:8000/openapi.json
+- **Swagger UI:** http://127.0.0.1:8000/docs
+- **ReDoc UI:** http://127.0.0.1:8000/redoc
+- **OpenAPI JSON:** http://127.0.0.1:8000/openapi.json
 
-### 7. Run Automated Tests
+### 8. Run Automated Tests
 ```powershell
-# Run the entire test suite
-pytest
+# Run the entire offline test suite with coverage (requires no running Ollama)
+pytest --cov=app --cov-report=term-missing backend/tests -q
 
-# Run tests with detailed verbose output
-pytest -v
-
-# Run with test coverage report
-pytest --cov=app backend/tests
-
-# Run only the ingestion pipeline tests
-pytest backend/tests/unit/test_ingestion.py -v
+# Run Ruff lint and formatting verification
+ruff check backend scripts
+ruff format --check backend scripts
 ```
 
 ## PDF Ingestion Pipeline
@@ -214,6 +218,75 @@ Milestone 6 adds multilingual query understanding, verified deterministic eligib
 | **Verified Rule Catalog** | `configs/eligibility_rules.json` + `app/eligibility/rules.py` | Machine-readable rulesets linked by `source_doc_id` and page number to `data/corpus_manifest.json` (separating borrower vs. PLI rules and distinguishing unmodified vs. 2024-modified PMAY-G exclusions) |
 | **Eligibility Engine** | `app/eligibility/engine.py` | Deterministic `PASS`/`FAIL`/`UNKNOWN`/`UNVERIFIED` rule evaluation emitting `ELIGIBLE`, `NOT_ELIGIBLE`, `NEED_MORE_INFORMATION`, or `INSUFFICIENT_EVIDENCE`, gated against `ReasoningResult` sufficiency and conflicts |
 | **Dialogue & Orchestration** | `app/dialogue/manager.py` & `app/dialogue/orchestrator.py` | TTL-bounded in-memory `SessionStore`, multi-turn clarification without re-asking supplied attributes, scheme switching, explicit field corrections, rural vs. urban PMAY disambiguation, and `ConversationOrchestrator` handoff |
+| **Grounded Generation** | `app/generation/` | Strictly evidence- and rule-backed multilingual (`en`/`hi`/`hinglish`) synthesis via versioned prompts (`v1`), deterministic citation/assertion/outcome validation, official `source_url` & page-number enrichment from `CorpusManifest`, and conservative deterministic fallbacks |
+| **Backend API Runtime** | `app/api/` & `app/main.py` | Versioned `/api/v1` endpoints, lazy single-load persistent ChromaDB/BM25/BGE-M3 reuse, off-event-loop `asyncio.to_thread` execution, configurable concurrency cap (`MAX_CONCURRENT_INFERENCES=1`), localhost binding & restricted CORS |
+
+## Backend API Reference (`/api/v1`)
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/v1/chat` | `POST` | Process conversational turn with understanding, reasoning, eligibility evaluation, and grounded answer generation |
+| `/api/v1/sessions` | `POST` | Allocate an isolated conversation session (`201 Created`) |
+| `/api/v1/sessions/{session_id}` | `GET` | Return privacy-safe diagnostic summary (zero Aadhaar/bank details) |
+| `/api/v1/sessions/{session_id}/reset` | `POST` | Clear active scheme, clarifications, and profile state for a session |
+| `/api/v1/sessions/{session_id}` | `DELETE` | Delete a session (`404` if missing) |
+| `/api/v1/schemes` | `GET` | List canonical scheme metadata, corpus coverage, and ruleset completeness |
+| `/api/v1/health` | `GET` | Service liveness check (root `/health` also preserved) |
+| `/api/v1/ready` | `GET` | Readiness diagnostics checking persistent ChromaDB/BM25 indexes and Ollama availability |
+
+### Example Request (`POST /api/v1/chat`)
+```json
+{
+  "question": "What is the annual benefit under PM-Kisan?",
+  "session_id": "demo_session_01"
+}
+```
+
+### Example Response (`200 OK`)
+```json
+{
+  "answer_text": "Under PM-Kisan, eligible landholder farmers receive Rs. 6000 per year directly via Direct Benefit Transfer [CIT-1].\n\nThis assessment is an informational summary derived from verified official government documents in the system knowledge base and is not an official government eligibility determination.",
+  "language": "en",
+  "response_status": "answered",
+  "session_id": "demo_session_01",
+  "turn_number": 1,
+  "detected_intent": "benefits",
+  "scheme_ids": ["PM-Kisan"],
+  "primary_scheme": "PM-Kisan",
+  "eligibility_assessment": null,
+  "clarification_questions": [],
+  "source_citations": [
+    {
+      "citation_id": "CIT-1",
+      "citation_label": "[PM-Kisan] pmkisan_operational_guidelines_2020.pdf (Page 2)",
+      "scheme_id": "PM-Kisan",
+      "doc_id": "pm_kisan_pmkisan_operational_guidelines_2020_ae82cac8",
+      "document_title": "Pradhan Mantri Kisan Samman Nidhi Scheme (PM-KISAN) Operational Guidelines (Revised as on 29.03.2020)",
+      "source_url": "https://pmkisan.gov.in/Documents/RevisedPM-KISANOperationalGuidelines(English).pdf",
+      "filename": "pmkisan_operational_guidelines_2020.pdf",
+      "page_number": 2
+    }
+  ],
+  "document_titles": [
+    "Pradhan Mantri Kisan Samman Nidhi Scheme (PM-KISAN) Operational Guidelines (Revised as on 29.03.2020)"
+  ],
+  "official_source_urls": [
+    "https://pmkisan.gov.in/Documents/RevisedPM-KISANOperationalGuidelines(English).pdf"
+  ],
+  "page_numbers": [2],
+  "evidence_sufficiency": "sufficient",
+  "warnings": [],
+  "limitations": [],
+  "unresolved_items": [],
+  "processing_latency_ms": 420.5,
+  "disclaimer": "This assessment is an informational summary derived from verified official government documents in the system knowledge base and is not an official government eligibility determination."
+}
+```
+
+### Known Limitations
+- **Local Hardware Concurrency:** Default configuration uses `qwen2.5:3b-instruct` with `MAX_CONCURRENT_INFERENCES=1` (~11 GB peak RAM alongside CPU `BAAI/bge-m3`). Do not run `qwen2.5:7b-instruct` concurrently with `BAAI/bge-m3` on 16 GB laptops; use 7B in a separate higher-RAM evaluation environment.
+- **No Frontend UI or Voice I/O Yet:** Milestone 7 completes the backend REST API and grounded generation contracts; React/Next.js frontend and Whisper/TTS voice layers remain planned for upcoming milestones.
+- **PMAY-G Modified 2024–29 Exclusions & Single-Process Sessions:** PMAY-G returns conservative `INSUFFICIENT_EVIDENCE` until updated Awaas+ exclusion parameters are published/ingested, and `SessionStore` uses TTL-bounded in-memory storage.
 
 ## Team
 
